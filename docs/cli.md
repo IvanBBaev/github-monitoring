@@ -47,10 +47,11 @@ Enterprise Server), `GITHUB_MONITORING_DB`, `NO_COLOR`.
 github-monitoring collect [--areas <list>] [--repo <owner/name>]... [--quiet] [--json]
 ```
 
-Runs one collection ([collection.md](collection.md)). `--areas` is a comma-separated list
-(`repos,traffic,runs,…`); the default is every area. (The "due" schedule belongs to the extension's
-scheduler; a person or a cron job that asks for a collection gets one.) Progress is printed
-to standard error only when it is a terminal. Ctrl-C ends the collection cleanly.
+Runs one collection ([collection.md](collection.md)). Pass `--areas` once with a comma-separated
+list (`repos,traffic,runs,workflows`). The default is every area. Repeat `--repo` to select
+multiple repositories. Invalid filters exit 2 before opening the store or contacting GitHub.
+Only the extension uses the "due" schedule. Progress is printed to standard error only
+when it is a terminal. Ctrl-C ends the collection cleanly.
 
 Output:
 

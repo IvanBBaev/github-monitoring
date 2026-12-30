@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
@@ -121,6 +121,25 @@ test("repos untrack reports a name it does not know", async () => {
   const result = await cli(["repos", "untrack", "me/nope"]);
   assert.equal(result.code, 1);
   assert.match(result.err, /Not found: me\/nope/);
+});
+
+test("collect validates filters before accessing the store or GitHub", async () => {
+  const parent = join(directory, "unused");
+  github.log = [];
+  for (const flags of [
+    ["--areas=traffic,unknown"],
+    ["--areas=traffic", "--areas=runs"],
+    ["--areas="],
+    ["--repo=me/app", "--repo=owner"],
+    ["--repo=me/.."],
+  ]) {
+    const result = await cli(["collect", "--db", join(parent, "data.db"), ...flags]);
+    assert.equal(result.code, 2, flags.join(" "));
+    assert.equal(result.out, "");
+    assert.match(result.err, /--help/);
+    assert.equal(existsSync(parent), false);
+    assert.equal(github.log.length, 0);
+  }
 });
 
 test("collect without a token explains how to provide one", async () => {

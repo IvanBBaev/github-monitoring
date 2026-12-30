@@ -8,11 +8,32 @@ import { EXIT, UsageError, type Io } from "../io.js";
 import { repoNames } from "../report-options.js";
 
 export interface CollectArgs {
-  areas: string | undefined;
+  areas: Area[] | undefined;
   repos: string[] | undefined;
   quiet: boolean;
   json: boolean;
   backfill?: { since?: string; budget?: number };
+}
+
+interface CollectOptions {
+  areas?: string[];
+  repo?: string[];
+  quiet?: boolean;
+  json?: boolean;
+}
+
+export function parseCollect(options: CollectOptions): CollectArgs {
+  if (options.areas && options.areas.length !== 1) {
+    throw new UsageError("Use --areas once with a comma-separated list.");
+  }
+  const areas = options.areas?.[0];
+  const names = repoNames(options.repo);
+  return {
+    areas: areas === undefined ? undefined : parseAreas(areas),
+    repos: names.size ? [...names] : undefined,
+    quiet: options.quiet ?? false,
+    json: options.json ?? false,
+  };
 }
 
 export function parseBackfill(
@@ -42,7 +63,6 @@ export function parseBackfill(
 }
 
 export async function collectCommand(store: Store, io: Io, args: CollectArgs): Promise<number> {
-  const areas = args.areas === undefined ? undefined : parseAreas(args.areas);
   const baseUrl = io.env["GITHUB_API_URL"] || undefined;
   const token = findToken(io.env, baseUrl);
   if (token === undefined) {
@@ -60,7 +80,7 @@ export async function collectCommand(store: Store, io: Io, args: CollectArgs): P
   });
   const result = await collect(client, store, {
     source: "cli",
-    ...(areas ? { areas } : {}),
+    ...(args.areas ? { areas: args.areas } : {}),
     ...(args.repos ? { repos: args.repos } : {}),
     ...(io.signal ? { signal: io.signal } : {}),
     backfill: args.backfill

@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import { defaultStorePath } from "../core/paths.js";
 import { Store } from "../core/store/store.js";
 import { version } from "../core/version.js";
-import { collectCommand, parseBackfill } from "./commands/collect.js";
+import { collectCommand, parseBackfill, parseCollect } from "./commands/collect.js";
 import { doctorCommand } from "./commands/doctor.js";
 import { exportCommand, parseExport } from "./commands/export.js";
 import { parseReport, reportCommand } from "./commands/report.js";
@@ -94,7 +94,7 @@ async function run(argv: string[], io: Io): Promise<number> {
     options: {
       db: { type: "string" },
       json: { type: "boolean" },
-      areas: { type: "string" },
+      areas: { type: "string", multiple: true },
       repo: { type: "string", multiple: true },
       format: { type: "string", multiple: true },
       since: { type: "string", multiple: true },
@@ -132,6 +132,7 @@ async function run(argv: string[], io: Io): Promise<number> {
     throw new UsageError(`"${command}" takes no arguments, got "${rest.join(" ")}".`);
   }
   const exportArgs = command === "export" ? parseExport(rest, values) : undefined;
+  const collect = command === "collect" ? parseCollect(values) : undefined;
   const backfill = command === "backfill" ? parseBackfill(rest, values) : undefined;
   const report = command === "report" ? parseReport(rest, values) : undefined;
   const repos = command === "repos" ? parseRepos(rest, values.all ?? false) : undefined;
@@ -144,17 +145,11 @@ async function run(argv: string[], io: Io): Promise<number> {
   const json = values.json ?? false;
   try {
     if (exportArgs) return exportCommand(store, io, exportArgs);
+    if (collect) return await collectCommand(store, io, collect);
     if (backfill) return await collectCommand(store, io, backfill);
     if (report) return reportCommand(store, io, report);
     if (repos) return reposCommand(store, repos, io, json);
     switch (command) {
-      case "collect":
-        return await collectCommand(store, io, {
-          areas: values.areas,
-          repos: values.repo,
-          quiet: values.quiet ?? false,
-          json,
-        });
       case "status":
         return statusCommand(store, path, io, json);
       default:

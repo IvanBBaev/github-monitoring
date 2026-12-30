@@ -135,6 +135,38 @@ test("collect --quiet prints nothing when all is well", async () => {
   assert.deepEqual(await cli(["collect", "--quiet"]), { code: 0, out: "", err: "" });
 });
 
+test("backfill runs keeps progress out of JSON and respects tracking", async () => {
+  const month = new Date().toISOString().slice(0, 7);
+  github.repos[0]!.created_at = "2020-01-01T00:00:00Z";
+  github.log = [];
+  const result = await cli(["backfill", "runs", "--since", month, "--repo", "ME/App", "--json"]);
+  assert.equal(result.code, 0, result.err);
+  assert.equal((JSON.parse(result.out) as { collected: number }).collected, 1);
+  assert.match(result.err, /me\/app — \d{4}-\d{2}: 0 runs/);
+  assert.equal(github.requestsTo("/actions/runs"), 1);
+  assert.equal(github.requestsTo("/repos/me/private-tool"), 0);
+  await cli(["repos", "untrack", "me/app"]);
+  const skipped = await cli(["backfill", "runs", "--repo", "me/app"]);
+  assert.equal(skipped.code, 1);
+  assert.match(skipped.err, /not tracked/);
+});
+
+test("invalid backfill arguments are rejected before any requests", async () => {
+  github.log = [];
+  for (const args of [
+    [],
+    ["jobs"],
+    ["runs", "more"],
+    ["runs", "--since", "2026-13"],
+    ["runs", "--since", "2025-01", "--since", "2025-02"],
+    ["runs", "--repo", "app"],
+    ["runs", "--areas", "traffic"],
+  ]) {
+    assert.equal((await cli(["backfill", ...args])).code, 2);
+  }
+  assert.equal(github.log.length, 0);
+});
+
 test("repos auto off leaves new repositories alone", async () => {
   await cli(["repos", "auto", "off"]);
   assert.match((await cli(["collect"])).out, /Collected 0 of 2 repositories \(2 not tracked\)/);

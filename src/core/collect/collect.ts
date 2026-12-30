@@ -2,6 +2,7 @@ import { RateLimitError, type GitHubClient } from "../github/client.js";
 import { CollectionLock } from "../store/lock.js";
 import type { CollectionError, Store } from "../store/store.js";
 import { checkAccount } from "./account.js";
+import { backfillRuns, type BackfillOptions } from "./backfill.js";
 import { explain } from "./explain.js";
 import { collectRepos } from "./repos.js";
 import { collectRuns } from "./runs.js";
@@ -27,6 +28,8 @@ export interface CollectOptions {
    * It caps the cost of the first collection of a busy repository.
    */
   maxRunPages?: number;
+  /** Separate historical pass instead of the regular collectors. */
+  backfill?: BackfillOptions;
   onProgress?: (progress: { repo: string; done: number; total: number }) => void;
   /** Give the same signal to the client, so that a request in flight stops as well. */
   signal?: AbortSignal;
@@ -88,7 +91,10 @@ export async function collect(
   const now = options.now ?? (() => new Date());
   const stamp = now().toISOString();
   const today = stamp.slice(0, 10);
-  const areas: Area[] = ["repos", ...(options.areas ?? AREAS).filter((area) => area !== "repos")];
+  const backfill = options.backfill;
+  const areas: Area[] = backfill
+    ? ["repos"]
+    : ["repos", ...(options.areas ?? AREAS).filter((area) => area !== "repos")];
   const before = { requests: client.requests, notModified: client.notModified };
 
   const stopped = (): boolean => result.rateLimited || result.aborted;
@@ -115,10 +121,12 @@ export async function collect(
   };
 
   try {
-    const collectionId = store.startCollection(stamp, options.source, areas);
+    const journal = backfill ? ["repos", "backfill.runs"] : areas;
+    const collectionId = store.startCollection(stamp, options.source, journal);
+    const creationDates = backfill ? new Map<number, string>() : undefined;
     const ready =
       (await attempt("*", "account", () => checkAccount(client, store))) &&
-      (await attempt("*", "repos", () => collectRepos(client, store, stamp)));
+      (await attempt("*", "repos", () => collectRepos(client, store, stamp, creationDates)));
 
     const visible = store.listRepos().filter((repo) => !repo.gone);
     result.repos = visible.length;
@@ -135,6 +143,22 @@ export async function collect(
     if (ready) {
       for (const [index, repo] of selected.entries()) {
         options.onProgress?.({ repo: repo.fullName, done: index, total: selected.length });
+        if (backfill) {
+          const created = creationDates?.get(repo.id);
+          const checkActive = () => {
+            options.signal?.throwIfAborted();
+            if (lockLost || !lock.isOwner()) {
+              result.aborted = true;
+              throw new Error("another process took over the collection during backfill");
+            }
+          };
+          const ok = await attempt(repo.fullName, "runs", () =>
+            backfillRuns(client, store, repo, created, today, backfill, checkActive),
+          );
+          if (stopped()) break;
+          if (ok) result.collected++;
+          continue;
+        }
         // GitHub serves traffic only to users with push access; asking without it is a wasted 403.
         if (areas.includes("traffic") && repo.canPush) {
           await attempt(repo.fullName, "traffic", () => collectTraffic(client, store, repo, today));

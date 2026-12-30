@@ -38,7 +38,7 @@ export async function collectRuns(
   });
 }
 
-function toRow(repoId: number, run: ApiRun): RunInput {
+export function toRow(repoId: number, run: ApiRun): RunInput {
   return {
     id: run.id,
     repoId,

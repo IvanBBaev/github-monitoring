@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import { defaultStorePath } from "../core/paths.js";
 import { Store } from "../core/store/store.js";
 import { version } from "../core/version.js";
-import { collectCommand } from "./commands/collect.js";
+import { collectCommand, parseBackfill } from "./commands/collect.js";
 import { doctorCommand } from "./commands/doctor.js";
 import { exportCommand, parseExport } from "./commands/export.js";
 import { parseReport, reportCommand } from "./commands/report.js";
@@ -19,6 +19,9 @@ Commands:
     --areas <list>              Only these areas: repos, traffic, runs, workflows (comma-separated)
     --repo <owner/name>         Only this repository; can be repeated
     --quiet                     Print problems only
+  backfill runs               Resume workflow history one UTC month at a time
+    --repo <owner/name>         Only this tracked repository; can be repeated
+    --since <YYYY-MM>           Oldest month to include (default: repository creation)
   status                      Show what is stored and how the last collection went
   doctor                      Check Node and the local store schema offline, without migration
   report overview             Show CI, last push, open issues and PRs, stars and views per repository
@@ -59,6 +62,7 @@ Exit codes: 0 success, 1 finished with problems, 2 wrong usage, 3 rate limit ran
 /** Options that belong to one command. Given to another command they are a usage error. */
 const COMMAND_OPTIONS: Record<string, string[]> = {
   collect: ["areas", "repo", "quiet"],
+  backfill: ["repo", "since"],
   doctor: [],
   export: ["repo", "format", "since", "csv"],
   report: ["range", "by", "repo", "csv", "no-fail"],
@@ -118,10 +122,11 @@ async function run(argv: string[], io: Io): Promise<number> {
       throw new UsageError(`"${command}" has no option --${option}.`);
     }
   }
-  if (command !== "repos" && command !== "report" && command !== "export" && rest.length > 0) {
+  if (!["repos", "report", "export", "backfill"].includes(command) && rest.length > 0) {
     throw new UsageError(`"${command}" takes no arguments, got "${rest.join(" ")}".`);
   }
   const exportArgs = command === "export" ? parseExport(rest, values) : undefined;
+  const backfill = command === "backfill" ? parseBackfill(rest, values) : undefined;
   const report = command === "report" ? parseReport(rest, values) : undefined;
 
   const path = values.db ?? (io.env["GITHUB_MONITORING_DB"] || defaultStorePath());
@@ -132,6 +137,7 @@ async function run(argv: string[], io: Io): Promise<number> {
   const json = values.json ?? false;
   try {
     if (exportArgs) return exportCommand(store, io, exportArgs);
+    if (backfill) return await collectCommand(store, io, backfill);
     if (report) return reportCommand(store, io, report);
     switch (command) {
       case "collect":

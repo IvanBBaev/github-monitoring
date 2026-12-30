@@ -119,7 +119,13 @@ A separate command, because it can cost thousands of requests:
   (`?created=2026-11-01..2026-11-30`), since deep pagination of one list is limited.
 - Record progress per repository in `meta` (`backfill.runs.<repo_id>` = oldest month done) so
   that it resumes after a rate-limit stop.
-- Stop at the repository's creation date or at the retention limit (V4).
+- Start at the current UTC day. After a successful month, resume at the end of the
+  preceding month. Use regular collection for newer activity.
+- Stop at the inclusive `--since` month or the creation date from the repository list,
+  whichever is later. Retention (V4) is unverified. An empty month can be a gap in
+  activity, so it does not end the walk.
+- Save each complete month and its marker in one transaction under the collection lock.
+  The normal run page cap, unchanged-page shortcut and weekly marker do not apply.
 
 ### Weekly deep pass (M2)
 

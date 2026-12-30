@@ -19,6 +19,7 @@ export interface FakeRun {
 export interface FakeRepo {
   id: number;
   full_name: string;
+  created_at?: string;
   private?: boolean;
   push?: boolean;
   admin?: boolean;
@@ -158,7 +159,13 @@ export class FakeGitHub {
       case "/actions/workflows":
         return { status: 200, list: repo.workflows ?? [], wrap: "workflows" };
       case "/actions/runs": {
-        const runs = [...(repo.runs ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at));
+        const [from, to] = url.searchParams.get("created")?.split("..") ?? [];
+        const runs = (repo.runs ?? [])
+          .filter((run) => {
+            const day = run.created_at.slice(0, 10);
+            return (!from || day >= from) && (!to || day <= to);
+          })
+          .sort((a, b) => b.created_at.localeCompare(a.created_at));
         return { status: 200, list: runs.map((run) => apiRun(run)), wrap: "workflow_runs" };
       }
       default:
@@ -171,6 +178,7 @@ function apiRepo(repo: FakeRepo) {
   return {
     id: repo.id,
     full_name: repo.full_name,
+    created_at: repo.created_at ?? "2026-01-01T00:00:00Z",
     private: repo.private ?? false,
     fork: false,
     archived: false,

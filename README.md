@@ -23,6 +23,7 @@ npm install && npm run build
 
 export GH_TOKEN=...            # see below; or sign in with `gh auth login`
 node dist/cli.js collect       # fetch everything into ~/.github-monitoring/data.db
+node dist/cli.js backfill runs --repo owner/name --since 2026-11 # optional workflow history
 node dist/cli.js status        # what is stored, how the last collection went
 node dist/cli.js doctor        # check Node and the existing store without migrating it
 node dist/cli.js repos         # which repositories are tracked
@@ -43,6 +44,12 @@ check failed. Token, account, permission and rate-limit checks are still planned
 `collect --areas workflows --repo owner/name` to refresh just that list and the repository
 metadata. CI reports use the current workflow name when available and keep the recorded
 run name for removed workflows. A failed refresh leaves the previous list in place.
+
+`backfill runs` requests older history for tracked repositories, starting with the current
+UTC month. Repeat `--repo owner/name` to restrict the list. Use `--since YYYY-MM` to stop
+after an inclusive month. Otherwise it walks back to repository creation. Each completed
+month is saved with its checkpoint. Run the same command after an interruption to resume.
+Keep running `collect` for newer activity.
 
 ### Repository overview
 

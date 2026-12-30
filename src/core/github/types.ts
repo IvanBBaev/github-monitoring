@@ -8,6 +8,7 @@ export interface ApiUser {
 export interface ApiRepo {
   id: number;
   full_name: string;
+  created_at: string;
   private: boolean;
   fork: boolean;
   archived: boolean;

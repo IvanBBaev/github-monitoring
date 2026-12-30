@@ -46,6 +46,75 @@ const run = (options: object = {}, reserve = 100) =>
     ...options,
   });
 
+test("backfill includes leap day and the creation day, crosses empty months and resumes by id", async () => {
+  const repo = github.repos[0]!;
+  repo.created_at = "2024-01-21T00:00:00Z";
+  repo.runs = [
+    { id: 1, created_at: "2024-01-21T00:00:00Z" },
+    { id: 2, created_at: "2024-03-01T10:00:00Z" },
+  ];
+  const options = { now: () => new Date("2024-03-02T00:00:00Z"), repos: ["me/app"] };
+  const result = await run({ ...options, backfill: { since: "2024-02" } });
+  assert.deepEqual(result.errors, []);
+  assert.equal(github.requestsTo("created=2024-03-01..2024-03-02"), 1);
+  assert.equal(github.requestsTo("created=2024-02-01..2024-02-29"), 1);
+  assert.equal(github.requestsTo("/actions/runs"), 2);
+  assert.equal(github.requestsTo("/traffic"), 0);
+  assert.equal(github.requestsTo("/actions/workflows"), 0);
+  assert.equal(store.getMeta("backfill.runs.1"), "2024-02");
+  assert.equal(store.getMeta("runs.deep.1"), undefined);
+  assert.equal(store.counts().runs, 1);
+
+  repo.full_name = "me/renamed";
+  const resume = { ...options, repos: ["me/renamed"], backfill: {} };
+  assert.deepEqual((await run(resume)).errors, []);
+  assert.equal(github.requestsTo("created=2024-01-21..2024-01-31"), 1);
+  assert.equal(store.getMeta("backfill.runs.1"), "2024-01");
+  assert.equal(store.counts().runs, 2);
+  assert.deepEqual((await run(resume)).errors, []);
+  assert.equal(github.requestsTo("/actions/runs"), 3, "nothing left to resume");
+});
+
+test("an interrupted backfill keeps complete months and retries every page of the next one", async () => {
+  const repo = github.repos[0]!;
+  repo.runs!.push(
+    ...Array.from({ length: 101 }, (_, i) => ({
+      id: 500 + i,
+      created_at: "2026-11-15T00:00:00Z",
+    })),
+  );
+  const options = { repos: ["me/app"], backfill: { since: "2026-11" }, maxRunPages: 1 };
+  github.remaining = 4;
+  assert.equal((await run(options, 0)).rateLimited, true);
+  assert.equal(store.getMeta("backfill.runs.1"), "2026-12");
+  assert.equal(store.counts().runs, 2);
+  github.remaining = 5000;
+  assert.deepEqual((await run(options)).errors, []);
+  assert.equal(store.counts().runs, 103);
+  assert.equal(store.getMeta("backfill.runs.1"), "2026-11");
+  assert.equal(github.requestsTo("created=2026-12"), 1);
+  assert.equal(github.requestsTo("created=2026-11"), 3);
+});
+
+test("backfill isolates a missing creation date and a corrupt marker without guessing a range", async () => {
+  github.repos[0]!.created_at = "invalid";
+  store.setMeta("backfill.runs.2", "2026-13");
+  const result = await run({ backfill: {} });
+  assert.match(result.errors[0]?.message ?? "", /creation date/);
+  assert.match(result.errors[1]?.message ?? "", /checkpoint/);
+  assert.equal(github.requestsTo("/actions/runs"), 0);
+});
+
+test("backfill stops after a lock takeover without touching the next month", async () => {
+  const onMonth = () => store.setMeta("lock", JSON.stringify({ owner: "replacement" }));
+  const result = await run({ backfill: { onMonth }, repos: ["me/app"] });
+  assert.equal(result.aborted, true);
+  assert.match(result.errors[0]?.message ?? "", /took over/);
+  assert.equal(store.getMeta("lock"), JSON.stringify({ owner: "replacement" }));
+  assert.equal(store.getMeta("backfill.runs.1"), "2026-12");
+  assert.equal(github.requestsTo("/actions/runs"), 1);
+});
+
 test("a collection stores repositories, snapshots, traffic and workflow runs", async () => {
   const result = await run();
   assert.deepEqual(result.errors, []);

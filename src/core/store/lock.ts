@@ -52,6 +52,11 @@ export class CollectionLock {
     });
   }
 
+  /** Check ownership inside the transaction that publishes a completed month. */
+  isOwner(): boolean {
+    return this.#read()?.owner === this.#owner;
+  }
+
   #isStale(held: LockInfo): boolean {
     if (this.#now() - Date.parse(held.heartbeatAt) > STALE_AFTER_MS) return true;
     return held.host === hostname() && !isAlive(held.pid);

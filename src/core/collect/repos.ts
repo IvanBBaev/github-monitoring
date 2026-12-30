@@ -3,7 +3,12 @@ import type { ApiRepo } from "../github/types.js";
 import type { Store } from "../store/store.js";
 
 /** Refreshes the list of repositories and writes today's snapshot of every tracked one. */
-export async function collectRepos(client: GitHubClient, store: Store, stamp: string): Promise<void> {
+export async function collectRepos(
+  client: GitHubClient,
+  store: Store,
+  stamp: string,
+  creationDates?: Map<number, string>,
+): Promise<void> {
   const listed: ApiRepo[] = [];
   for await (const page of client.pages<ApiRepo>("/user/repos", {
     query: { affiliation: "owner,collaborator,organization_member", sort: "full_name" },
@@ -13,6 +18,7 @@ export async function collectRepos(client: GitHubClient, store: Store, stamp: st
   // Written only after the whole list arrived: a half-read list must not mark repositories gone.
   store.transaction(() => {
     for (const repo of listed) {
+      creationDates?.set(repo.id, repo.created_at);
       store.upsertRepo(
         {
           id: repo.id,

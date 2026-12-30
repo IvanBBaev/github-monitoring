@@ -51,7 +51,7 @@ export async function collectRepos(
         stamp,
       );
     }
-    store.markGone(stamp);
+    store.markGone([...ids]);
     const tracked = new Set(store.listRepos().flatMap((repo) => (repo.tracked ? [repo.id] : [])));
     for (const repo of listed) {
       if (!tracked.has(repo.id)) continue;

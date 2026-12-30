@@ -252,9 +252,11 @@ export class Store implements HttpCache {
       );
   }
 
-  /** Call after a complete listing: a repository absent from it was deleted or access was lost. */
-  markGone(seenAt: string): void {
-    this.#db.prepare("UPDATE repos SET gone = CASE WHEN seen_at = ? THEN 0 ELSE 1 END").run(seenAt);
+  /** Use the IDs in the complete listing. Two collections can have the same start time. */
+  markGone(presentIds: readonly number[]): void {
+    this.#db
+      .prepare("UPDATE repos SET gone = CASE WHEN id IN (SELECT value FROM json_each(?)) THEN 0 ELSE 1 END")
+      .run(JSON.stringify(presentIds));
   }
 
   listRepos(): RepoRow[] {

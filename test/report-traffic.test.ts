@@ -51,7 +51,7 @@ function seed() {
     store.upsertRepo({ ...repo, id: 3, fullName: "me/gone" }, "past");
     store.upsertRepo(repo, "current");
     store.upsertRepo({ ...repo, id: 2, fullName: "me/other" }, "current");
-    store.markGone("current");
+    store.markGone([1, 2]);
     store.setTracked(["me/other"], false);
     store.putViews(1, [
       { day: day(20), count: 10, uniques: 4 },

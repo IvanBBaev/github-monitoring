@@ -73,7 +73,7 @@ function seed(...runs: RunInput[]) {
     store.upsertRepo({ ...repo, id: 3, fullName: "me/gone" }, "past");
     store.upsertRepo(repo, "current");
     store.upsertRepo({ ...repo, id: 2, fullName: "me/other" }, "current");
-    store.markGone("current");
+    store.markGone([1, 2]);
     store.setTracked(["me/other"], false);
     for (const item of runs) store.putRun(item);
   } finally {
@@ -151,6 +151,27 @@ test("the default JSON report matches the metric, including a red workflow befor
   const nonBlocking = await cli("report", "ci", "--json", "--no-fail");
   assert.equal(nonBlocking.code, 0);
   assert.equal(nonBlocking.out, result.out);
+});
+
+test("a reused name cannot inherit a red CI result from a listing at the same instant", async () => {
+  const store = new Store(db);
+  const stamp = "2026-12-30T08:00:00Z";
+  const replacement = { ...repo, id: 2 };
+  const green = run(2, 1, { repoId: 2 });
+  try {
+    store.upsertRepo(repo, stamp);
+    store.markGone([1]);
+    store.putRun(run(1, 1, { conclusion: "failure" }));
+    store.upsertRepo(replacement, stamp);
+    store.markGone([2]);
+    store.putRun(green);
+  } finally {
+    store.close();
+  }
+  const result = await cli("report", "ci", "--repo=me/app", "--json");
+  assert.equal(result.code, 0);
+  const current = { ...replacement, tracked: true, gone: false };
+  assert.deepEqual(JSON.parse(result.out), ciReport([green], [current], "30d", "workflow", new Date()));
 });
 
 test("explicit names match once regardless of case, including an untracked repository", async () => {

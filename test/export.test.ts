@@ -48,7 +48,7 @@ function seed(created: Record<number, string> = {}) {
     store.upsertRepo({ ...repo, id: 3, fullName: "me/gone" }, "2024-02-28");
     store.upsertRepo(repo, day);
     store.upsertRepo({ ...repo, id: 2, fullName: "me/two" }, day);
-    store.markGone(day);
+    store.markGone([1, 2]);
     store.setTracked(["me/two"], false);
     store.putSnapshot(1, day, { stars: 2, forks: 3, openIssues: 1, sizeKb: 10 });
     store.putViews(1, [

@@ -78,10 +78,10 @@ where `owner` is a random id of the process.
 
 ### Repositories (M1)
 
-- Read every page of `/user/repos`. **Only after the whole list arrived**, in one transaction:
-  upsert every repository with `seen_at` = collection start; then set `gone = 1` for every
-  row whose `seen_at` differs, and `gone = 0` for the rest. A partly read list must never mark
-  repositories as gone.
+- Read every page of `/user/repos`. **Only after the whole list arrived**, in one transaction,
+  upsert each repository with `seen_at` set to the collection start. Set `gone = 0` for the
+  IDs in the complete listing and `gone = 1` for all others, even if two collections have
+  the same start time. A partly read list must never mark repositories as gone.
 - A repeated repository ID or case-insensitive full name in one listing signals a
   possible overlap between pages. Stop before replacing any metadata or snapshots.
   The next collection can retry the listing.

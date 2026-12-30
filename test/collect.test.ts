@@ -596,6 +596,35 @@ test("a repository that disappears is marked gone and keeps its history", async 
   assert.equal(store.query("SELECT COUNT(*) AS n FROM workflow_runs WHERE repo_id = 2")[0]?.["n"], 1);
 });
 
+test("complete listings at one instant hide missing repositories and preserve their history", async () => {
+  assert.deepEqual((await run()).errors, []);
+  const saved = store.query("SELECT id, seen_at FROM repos ORDER BY id");
+  const shared = github.repos.pop()!;
+  github.log = [];
+  const smaller = await run();
+  assert.deepEqual(smaller.errors, []);
+  assert.equal(smaller.repos, 1);
+  assert.equal(smaller.tracked, 1);
+  assert.equal(github.requestsTo("/repos/org/shared"), 0);
+
+  github.repos = [];
+  github.log = [];
+  const empty = await run();
+  assert.deepEqual(empty.errors, []);
+  assert.equal(empty.repos, 0);
+  assert.equal(empty.tracked, 0);
+  assert.equal(github.requestsTo("/repos/"), 0);
+  assert.deepEqual(store.query("SELECT id, seen_at FROM repos ORDER BY id"), saved);
+  assert.equal(store.counts().runs, 3);
+
+  github.repos.push(shared);
+  const restored = await run();
+  assert.deepEqual(restored.errors, []);
+  assert.equal(restored.repos, 1);
+  assert.equal(restored.tracked, 1);
+  assert.equal(store.listRepos().find((repo) => !repo.gone)?.id, shared.id);
+});
+
 test("running out of rate limit stops the collection and says so", async () => {
   github.remaining = 4; // the account, the repository list, then two of the four traffic calls
   const result = await run({}, 0);

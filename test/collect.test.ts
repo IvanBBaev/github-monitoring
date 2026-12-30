@@ -311,6 +311,37 @@ test("invalid or duplicate UTC days in clones preserve the entire previous traff
   }
 });
 
+test("malformed traffic counts preserve the snapshot and its day until a valid retry", async () => {
+  assert.deepEqual((await run({ areas: ["traffic"] })).errors, []);
+  const saved = () => store.trafficRows([1], "", "2026-12-31");
+  const before = saved();
+  const repo = github.repos[0]!;
+  const options = { areas: ["traffic"], now: () => new Date("2026-12-31T08:00:00Z") };
+  repo.views![0]!.count = 27;
+  for (const [source, field, invalid] of [
+    ["views", "count", NaN], // JSON null must not become a measured zero.
+    ["clones", "uniques", -1],
+    ["referrers", "count", 1.5],
+    ["paths", "uniques", Number.MAX_SAFE_INTEGER + 1],
+  ] as const) {
+    const row = repo[source]![0]!;
+    const original = row[field];
+    row[field] = invalid;
+    const result = await run(options);
+    assert.equal(result.errors.length, 1);
+    assert.equal(result.errors[0]?.area, "traffic");
+    assert.equal(result.errors[0]?.message, `Invalid traffic ${field} in ${source}.`);
+    assert.deepEqual(saved(), before);
+    row[field] = original;
+  }
+
+  Object.assign(repo.views![0]!, { count: 0, uniques: 0 });
+  assert.deepEqual((await run(options)).errors, []);
+  const after = saved();
+  assert.equal(after.daily.find((row) => row.day === "2026-12-28")?.views, 0);
+  assert.deepEqual(after.collections, [{ repoId: 1, day: "2026-12-31" }]);
+});
+
 test("successful traffic collection records the snapshot day even with no ranked rows", async () => {
   github.repos[0]!.referrers = [];
   github.repos[0]!.paths = [];

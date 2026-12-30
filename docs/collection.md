@@ -99,6 +99,9 @@ where `owner` is a random id of the process.
   day, so a later collection **overwrites** it.
 - Convert timestamps to UTC before assigning a day. An invalid timestamp or two entries
   for the same UTC day in one series leave the repository's entire traffic snapshot unchanged.
+- Validate both `count` and `uniques` as nonnegative safe integers in all four series before
+  writing the snapshot. A malformed count preserves the previous snapshot and its collection
+  day. An explicit zero remains a measurement.
 - Referrers and paths: replace today's snapshot.
 - Days of the window missing from the response: see V3 in [github-api.md](github-api.md).
 - This is the collector that must run at least once every 14 days per repository, or days

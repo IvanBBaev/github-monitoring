@@ -6,6 +6,17 @@ import { utcDay } from "./utc-day.js";
 /** GitHub keeps traffic this many days, today included. */
 const WINDOW_DAYS = 14;
 
+/** SQLite can coerce malformed counts or turn a missing daily value into a gap to fill. */
+function validateCounts(source: string, rows: readonly Pick<TrafficCount, "count" | "uniques">[]): void {
+  for (const row of rows) {
+    for (const field of ["count", "uniques"] as const) {
+      if (!Number.isSafeInteger(row[field]) || row[field] < 0) {
+        throw new Error(`Invalid traffic ${field} in ${source}.`);
+      }
+    }
+  }
+}
+
 function daily(rows: ApiTrafficDay[]): TrafficCount[] {
   const seen = new Set<string>();
   return rows.map(({ timestamp, count, uniques }) => {
@@ -35,6 +46,10 @@ export async function collectTraffic(
 
   store.transaction(() => {
     checkActive();
+    validateCounts("views", views.views);
+    validateCounts("clones", clones.clones);
+    validateCounts("referrers", referrers);
+    validateCounts("paths", paths);
     store.putViews(repo.id, daily(views.views));
     store.putClones(repo.id, daily(clones.clones));
     store.fillTrafficGaps(repo.id, finishedDays(today));

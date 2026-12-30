@@ -587,6 +587,20 @@ test("a failure in one repository is recorded and the others are still collected
   assert.equal(store.lastCollection()?.errors.length, 1);
 });
 
+test("a 429 without Retry-After stops collection even with primary quota left", async () => {
+  github.failures.set("/repos/me/app/actions/runs", { status: 429, body: '{"message":"slow down"}' });
+  const result = await run();
+  assert.ok(github.remaining > 100);
+  assert.equal(result.rateLimited, true);
+  assert.deepEqual(result.errors, [{ repo: "me/app", area: "runs", message: "the rate limit ran out" }]);
+  assert.equal(github.requestsTo("/repos/me/app/actions/runs"), 1);
+  assert.equal(github.requestsTo("/repos/me/app/actions/workflows"), 0);
+  assert.equal(github.requestsTo("/repos/org/shared"), 0);
+  const last = store.lastCollection();
+  assert.equal(last?.rateLimited, true);
+  assert.deepEqual(last?.errors, result.errors);
+});
+
 test("a repository that disappears is marked gone and keeps its history", async () => {
   await run();
   github.repos.pop();

@@ -225,6 +225,23 @@ test("Retry-After is a rate limit with its own retry time, even with requests le
   });
 });
 
+test("a headerless 429 signals throttling without a retry time, unlike a permission 403", async () => {
+  const refusal = (status: number) =>
+    client({ fetch: () => Promise.resolve(new Response(null, { status })) }).get("/user");
+  await assert.rejects(refusal(429), (error: unknown) => {
+    assert.ok(error instanceof RateLimitError);
+    assert.equal(error.status, 429);
+    assert.equal(error.resetAt, undefined);
+    return true;
+  });
+  await assert.rejects(refusal(403), (error: unknown) => {
+    assert.ok(error instanceof GitHubError);
+    assert.ok(!(error instanceof RateLimitError));
+    assert.equal(error.status, 403);
+    return true;
+  });
+});
+
 test("requests are sent again once the rate limit has reset", async () => {
   github.repos = manyRepos(1);
   github.remaining = 11;

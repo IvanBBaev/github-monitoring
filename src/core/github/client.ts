@@ -250,6 +250,9 @@ export class GitHubClient {
           retryAfter !== null ? new Date(this.#now() + Number(retryAfter) * 1000) : this.rateLimit?.resetAt;
         throw new RateLimitError(response.status, method, url, messageOf(text), resetAt);
       }
+      // A 429 can arrive without a retry time while primary quota remains.
+      // The primary reset would not tell us when this restriction lifts.
+      if (response.status === 429) throw new RateLimitError(429, method, url, messageOf(text), undefined);
     }
     if (!response.ok) {
       const sso = /url=(\S+)/.exec(response.headers.get("x-github-sso") ?? "")?.[1];

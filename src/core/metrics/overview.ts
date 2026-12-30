@@ -1,3 +1,4 @@
+import { utcDay } from "../collect/utc-day.js";
 import type { RepoRow } from "../store/store.js";
 import type { OverviewRow } from "../store/overview.js";
 import { isFailure } from "./ci.js";
@@ -42,7 +43,8 @@ export function overviewReport(
     const latest = group[0];
     const stars = latest?.stars ?? null;
     const baseline = latest?.previousStars ?? null;
-    const pushed = Date.parse(repo.pushedAt ?? "");
+    const timestamp = repo.pushedAt ?? "";
+    const pushed = utcDay(timestamp) === undefined ? NaN : Date.parse(timestamp);
     const age = now.getTime() - pushed;
     const red = group.filter((row) => isFailure(row.lastConclusion)).length;
     let ci: keyof typeof priority = "none";

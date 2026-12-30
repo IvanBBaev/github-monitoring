@@ -391,6 +391,44 @@ test("overview counts each day's views once across workflows and uses the previo
   }
 });
 
+test("overview keeps impossible push dates out of ages and last-push sorting", () => {
+  const now = new Date("2025-03-01T04:30:00Z");
+  const sample = (id: number, fullName: string, pushedAt: string | null) => ({
+    ...repo,
+    id,
+    fullName,
+    pushedAt,
+    tracked: true,
+    gone: false,
+  });
+  const offset = "2025-02-28T23:30:00-01:00";
+  const leap = "2024-02-29T04:30:00Z";
+  const repos = [
+    sample(1, "me/invalid", "2025-02-29T04:00:00Z"),
+    sample(2, "me/recent", offset),
+    sample(3, "me/older", leap),
+    sample(4, "me/absent", null),
+    sample(5, "me/future", "2025-03-01T04:30:01Z"),
+  ];
+
+  const descending = overviewReport([], repos, "all", now, "pushed", "desc");
+  assert.deepEqual(
+    descending.repositories.map((row) => [row.repo, row.pushedAt, row.pushAgeSeconds]),
+    [
+      ["me/recent", offset, 4 * 3600],
+      ["me/older", leap, 366 * 86400],
+      ["me/absent", null, null],
+      ["me/future", null, null],
+      ["me/invalid", null, null],
+    ],
+  );
+  const ascending = overviewReport([], repos, "all", now, "pushed", "asc");
+  assert.deepEqual(
+    ascending.repositories.map((row) => row.repo),
+    ["me/older", "me/recent", "me/absent", "me/future", "me/invalid"],
+  );
+});
+
 test("overview ignores impossible stored days for views and both star snapshots", () => {
   seed();
   const store = new Store(db);

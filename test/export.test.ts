@@ -106,6 +106,39 @@ test("export rejects internal tables, malformed days and conflicting options bef
   }
 });
 
+test("workflows export rejects date filters before opening the store", async () => {
+  const result = await cli("workflows", "--since", day);
+  assert.equal(result.code, 2);
+  assert.match(result.err, /workflow_runs with --since/);
+  assert.equal(existsSync(db), false);
+});
+
+test("workflows export lists current definitions even without runs and respects selection", async () => {
+  seed();
+  const store = new Store(db);
+  const workflow = { name: "Build", path: ".github/workflows/build.yml", state: "active" };
+  try {
+    store.putWorkflows(1, [
+      { ...workflow, id: 20 },
+      { ...workflow, id: 10, name: "=Check", path: "check.yml", state: "disabled_manually" },
+    ]);
+    store.putWorkflows(2, [{ ...workflow, id: 30 }]);
+    store.putWorkflows(3, [{ ...workflow, id: 40 }]);
+  } finally {
+    store.close();
+  }
+  const csv = await cli("workflows");
+  assert.equal(csv.code, 0);
+  assert.deepEqual(csv.out.split("\n"), [
+    "id,repo_id,name,path,state",
+    "10,1,'=Check,check.yml,disabled_manually",
+    "20,1,Build,.github/workflows/build.yml,active",
+  ]);
+  const json = await cli("workflows", "--json", "--repo=ME/two");
+  assert.equal(json.code, 0);
+  assert.deepEqual(JSON.parse(json.out), [{ id: 30, repo_id: 2, ...workflow }]);
+});
+
 test("export keeps headers or an empty JSON array when nothing has been collected", async () => {
   assert.deepEqual(await cli("repo_snapshots"), {
     code: 0,

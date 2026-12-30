@@ -107,14 +107,18 @@ buckets, daily uniques, snapshot dates, referrers, pages and referrer trends.
 ### Export local data
 
 `export` writes rows from `repos`, `repo_snapshots`, `traffic_daily`, `traffic_paths`,
-`traffic_referrers` or `workflow_runs`. It reads the local database without signing in.
+`traffic_referrers`, `workflows` or `workflow_runs`. It reads the local database without signing in.
 By default it includes tracked repositories still present in the account. Repeat
 `--repo owner/name` to select specific repositories, including untracked ones.
 
 ```bash
 node dist/cli.js export traffic_daily --since 2026-01-01 > daily.csv
+node dist/cli.js export workflows --repo owner/name > workflows.csv
 node dist/cli.js export workflow_runs --repo owner/name --format json > runs.json
 ```
+
+`workflows` lists the latest stored definitions, including disabled workflows and those
+with no runs. Its rows have no dates, so use `workflow_runs` for a date-filtered history.
 
 `--since` includes the given UTC day. It uses the repository discovery timestamp
 (`seen_at`), run creation timestamp (`created_at`), or snapshot day. CSV is the default.

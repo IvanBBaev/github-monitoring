@@ -22,6 +22,9 @@ export function parseExport(args: string[], options: Options) {
   if (formats.length > 1 || (format !== "json" && format !== "csv")) {
     throw new UsageError("Choose one output format: --format csv, --format json, --csv or --json.");
   }
+  if (table === "workflows" && options.since) {
+    throw new UsageError("The current workflow list has no dates. Use export workflow_runs with --since.");
+  }
   const since = options.since?.[0] ?? "";
   if (
     options.since &&

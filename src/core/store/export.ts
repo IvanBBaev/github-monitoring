@@ -28,6 +28,11 @@ const tables = {
     date: "day",
     order: "day, repo_id, path",
   },
+  workflows: {
+    columns: "id repo_id name path state",
+    date: null,
+    order: "repo_id, id",
+  },
   workflow_runs: {
     columns:
       "id repo_id workflow_id name head_branch head_sha event status conclusion run_attempt created_at run_started_at updated_at html_url",
@@ -40,6 +45,7 @@ export const exportTables = Object.keys(tables) as (keyof typeof tables)[];
 
 export function exportRows(store: Store, table: keyof typeof tables, ids: number[], since: string) {
   const { columns, date, order } = tables[table];
+  if (since && date === null) throw new RangeError("The workflow list has no date column.");
   const fields = columns.split(" ");
   const key = table === "repos" ? "id" : "repo_id";
   const filter = since ? `AND ${date} >= ?` : "";

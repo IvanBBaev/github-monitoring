@@ -252,6 +252,11 @@ test("repository exports filter discovery by UTC day and keep the original times
     "2024-02-29T24:00:00+01:00",
     "2024-02-29T 24:15:00Z",
     "2024-02-29TT24:00:00+01:00",
+    "2024-03-01T04:30:00",
+    "2024-03-01T04:30:00.500",
+    "2024-03-01T04:30Z",
+    "2024-03-01 04:30:00Z",
+    "2024-03-01T04:30:00 Z",
   ];
   const store = new Store(db);
   try {
@@ -324,6 +329,29 @@ test("hour 24 is excluded from workflow date filters and ranges but preserved in
   );
   const raw = await cli("workflow_runs", "--json");
   assert.equal((JSON.parse(raw.out) as unknown[]).length, 5);
+});
+
+test("zone-less workflow times stay in the raw export but outside dated reports", async () => {
+  seed({
+    1: "2024-03-01T00:15:00",
+    2: "2024-03-01T00:15:00.500+01:00",
+    3: day,
+  });
+  const store = new Store(db);
+  try {
+    const counts = store.counts();
+    assert.equal(counts.runs, 3);
+    assert.equal(counts.lastRunDay, day);
+  } finally {
+    store.close();
+  }
+  const dated = await cli("workflow_runs", "--json", "--since", day);
+  assert.deepEqual(
+    (JSON.parse(dated.out) as { id: number }[]).map((row) => row.id),
+    [3, 2],
+  );
+  const raw = await cli("workflow_runs", "--json");
+  assert.equal((JSON.parse(raw.out) as unknown[]).length, 3);
 });
 
 test("the workflow date range for status uses UTC days across month boundaries", () => {

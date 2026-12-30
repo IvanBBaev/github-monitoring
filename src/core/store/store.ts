@@ -105,10 +105,15 @@ type Row = Record<string, unknown>;
 // date() alone can silently turn a non-leap February 29 into March 1.
 function calendarDaySql(column: "created_at" | "seen_at") {
   const day = `substr(${column}, 1, 10)`;
-  // SQLite accepts hour 24 even after extra spaces or repeated T separators.
-  // Require a bare day or a 00–23 hour in the timestamp's hour position.
+  // SQLite assumes UTC for zone-less times. Like utcDay in the CI report, accept a bare
+  // day or require a complete clock with an explicit zone before ranking workflow runs.
   return `CASE WHEN ${day} = date(${day}, '+0 days')
-    AND (length(${column}) = 10 OR substr(${column}, 12, 2) BETWEEN '00' AND '23')
+    AND (length(${column}) = 10 OR (
+      substr(${column}, 11, 9) GLOB 'T??:??:??'
+      AND substr(${column}, 12, 2) BETWEEN '00' AND '23'
+      AND ${column} NOT GLOB '*[^0-9T:.Z+-]*'
+      AND (${column} GLOB '*Z' OR ${column} GLOB '*[+-]??:??')
+    ))
     THEN date(${column}) END`;
 }
 

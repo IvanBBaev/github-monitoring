@@ -145,7 +145,10 @@ in CSV. The raw repository export preserves the original values.
 The last column of the overview table, `Red workflows`, counts default-branch workflows
 whose last completed run failed. A queued retry leaves this count unchanged until it finishes.
 CI and overview ignore runs with impossible creation dates, such as 29 February in a
-non-leap year. Invalid start or update dates exclude a run from duration statistics only.
+non-leap year. A bare date denotes a UTC day. A timestamp must include seconds and an
+explicit zone (`Z` or a numeric offset). The same rule applies to workflow date ranges
+in status and to dated workflow and repository exports. Raw exports retain all rows.
+Invalid start or update dates exclude a run from duration statistics only.
 Duration percentiles require ten intervals that start at or after run creation and
 end at or before the report time. A later retry stays in the run's creation bucket.
 

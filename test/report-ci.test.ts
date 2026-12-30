@@ -516,6 +516,23 @@ test("an impossible run date cannot clear a real default-branch failure in CI or
   assert.match(overview.out, /me\/App,red,1,/);
 });
 
+test("a success without an explicit time zone cannot clear a failure in overview or CI", async () => {
+  const failure = run(1, 1, { createdAt: "2025-03-01T04:00:00+01:00", conclusion: "failure" });
+  seed(
+    failure,
+    run(2, 1, { createdAt: "2025-03-01T05:00:00" }),
+    run(3, 1, { createdAt: "2025-03-01T06:00:00.500" }),
+  );
+  const ci = await cli("report", "ci", "--range=all", "--json");
+  assert.equal(ci.code, 1);
+  const report = JSON.parse(ci.out) as ReturnType<typeof ciReport>;
+  assert.equal(report.groups[0]?.totals.completed, 1);
+  assert.equal(report.red[0]?.latest, failure.createdAt);
+  const overview = await cli("report", "overview", "--csv");
+  assert.equal(overview.code, 0);
+  assert.match(overview.out, /me\/App,red,1,/);
+});
+
 test("overview orders equivalent UTC timestamp formats by instant before id", async () => {
   seed(
     run(10, 2, { createdAt: "2025-02-01T04:00:00Z", conclusion: "failure" }),

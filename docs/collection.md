@@ -82,6 +82,9 @@ where `owner` is a random id of the process.
   upsert every repository with `seen_at` = collection start; then set `gone = 1` for every
   row whose `seen_at` differs, and `gone = 0` for the rest. A partly read list must never mark
   repositories as gone.
+- A repeated repository ID or case-insensitive full name in one listing signals a
+  possible overlap between pages. Stop before replacing any metadata or snapshots.
+  The next collection can retry the listing.
 - A new repository gets `tracked` = `meta.track_new` (default 1). An existing row keeps its
   value.
 - Write one `repo_snapshots` row for today for every **tracked** repository from the same

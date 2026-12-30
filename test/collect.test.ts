@@ -648,6 +648,36 @@ test("a repository list that fails half-way marks nothing as gone and stops the 
   assert.equal(github.requestsTo("/repos/me/"), 0);
 });
 
+test("overlapping repository pages preserve the last complete listing and its snapshots", async () => {
+  github.repos = Array.from({ length: 101 }, (_, index) => ({
+    id: index + 1,
+    full_name: `me/r${String(index + 1).padStart(3, "0")}`,
+  }));
+  assert.deepEqual((await run({ areas: [] })).errors, []);
+  const saved = store.listRepos();
+  const last = github.repos[100]!;
+  github.repos[0]!.stars = 5;
+  const options = { now: () => new Date("2026-12-30T09:00:00Z"), areas: ["runs"], repos: ["me/r001"] };
+  for (const overlap of [
+    { id: 100, full_name: "me/renamed" },
+    { id: 102, full_name: "ME/R100" },
+  ]) {
+    github.repos[100] = overlap;
+    github.log = [];
+    const result = await run(options);
+    assert.equal(result.errors[0]?.area, "repos");
+    assert.match(result.errors[0]?.message ?? "", /Duplicate repository/);
+    assert.equal(github.requestsTo("/user/repos"), 2);
+    assert.equal(github.requestsTo("/actions/runs"), 0);
+    assert.deepEqual(store.listRepos(), saved);
+    assert.deepEqual(store.query("SELECT stars FROM repo_snapshots WHERE repo_id = 1"), [{ stars: 0 }]);
+  }
+
+  github.repos[100] = last;
+  assert.deepEqual((await run(options)).errors, []);
+  assert.deepEqual(store.query("SELECT stars FROM repo_snapshots WHERE repo_id = 1"), [{ stars: 5 }]);
+});
+
 test("a repository that comes back is no longer gone", async () => {
   await run();
   const shared = github.repos.pop()!;

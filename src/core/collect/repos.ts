@@ -11,11 +11,22 @@ export async function collectRepos(
   creationDates?: Map<number, string>,
 ): Promise<void> {
   const listed: ApiRepo[] = [];
+  const ids = new Set<number>();
+  const names = new Set<string>();
   for await (const page of client.pages<ApiRepo>("/user/repos", {
     query: { affiliation: "owner,collaborator,organization_member", sort: "full_name" },
   })) {
     checkActive();
-    listed.push(...page);
+    for (const repo of page) {
+      // When entries move between pages, an overlap can hide a repository that is still present.
+      const name = repo.full_name.toLowerCase();
+      if (ids.has(repo.id) || names.has(name)) {
+        throw new Error("Duplicate repository ID or name in the listing. Retry the collection.");
+      }
+      ids.add(repo.id);
+      names.add(name);
+      listed.push(repo);
+    }
   }
   // Written only after the whole list arrived: a half-read list must not mark repositories gone.
   store.transaction(() => {

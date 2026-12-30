@@ -140,6 +140,12 @@ name in ascending order. Missing observations always appear last. All formats us
 The last column of the overview table, `Red workflows`, counts default-branch workflows
 whose last completed run failed. A queued retry leaves this count unchanged until it finishes.
 
+The CI table shows the number of completed runs for each event seen in a group.
+UTF-8 terminals also show an activity trend for each event, scaled to its own peak.
+A dot (·) marks a bucket with other completed runs but none for that event.
+A blank marks a bucket with no completed runs in the group. JSON and CSV include
+the exact counts per bucket.
+
 `report ci` exits 1 when any default-branch workflow is red, so it can gate a script;
 `--no-fail` turns that off.
 

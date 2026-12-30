@@ -124,6 +124,36 @@ test("collect --areas workflows reads only workflow lists for the selected repos
   assert.equal(github.requestsTo("/traffic"), 0);
 });
 
+test("the CI table shows event totals and distinguishes zero activity from gaps", async () => {
+  const now = Date.now();
+  const ago = (days: number) => new Date(now - days * 86_400_000).toISOString();
+  github.repos[0]!.runs = [
+    { id: 1, created_at: ago(3), event: "push" },
+    { id: 2, created_at: ago(3), event: "push" },
+    { id: 3, created_at: ago(1), event: "schedule" },
+    { id: 4, created_at: ago(1), event: "deployment" },
+    { id: 5, created_at: ago(2), event: "pull_request", status: "queued", conclusion: null },
+    { id: 6, created_at: ago(20), event: "workflow_dispatch" },
+  ];
+  const collected = await cli(["collect", "--areas=runs", "--repo=me/app"]);
+  assert.equal(collected.code, 0, collected.err);
+  const requests = github.log.length;
+  const args = ["report", "ci", "--range=14d", "--by=repo"];
+  const table = await cli(args, { LANG: "en_US.UTF-8" });
+  assert.equal(table.code, 0, table.err);
+  assert.match(table.out, /Group\tEvent\tRuns\tActivity trend/);
+  assert.match(table.out, /me\/app\tpush\t2\t *█ · *$/m);
+  assert.match(table.out, /me\/app\tschedule\t1\t *· █ *$/m);
+  assert.match(table.out, /me\/app\tother\t1\t *· █ *$/m);
+  assert.doesNotMatch(table.out, /deployment|pull_request|workflow_dispatch/);
+
+  const ascii = await cli(args, { LANG: "C" });
+  assert.equal(ascii.code, 0, ascii.err);
+  assert.match(ascii.out, /^me\/app\tpush\t2$/m);
+  assert.doesNotMatch(ascii.out, /Activity trend|█|·/);
+  assert.equal(github.log.length, requests);
+});
+
 test("repos lists, untracks and tracks", async () => {
   await cli(["collect"]);
   const untracked = await cli(["repos", "untrack", "me/private-tool"]);

@@ -150,9 +150,27 @@ function writeTable(io: Io, report: Report) {
     if (utf8) columns.push(trend(group));
     io.out(columns.join("\t"));
   }
+  if (report.groups.length) writeActivity(io, report.groups, utf8);
   io.out(`Red on default branches: ${report.red.length}`);
   for (const red of report.red) {
     io.out(plain(`${red.repo} / ${red.workflow} since ${red.since}, latest ${red.latest} ${red.url}`));
+  }
+}
+
+function writeActivity(io: Io, groups: Group[], utf8: boolean) {
+  const legend = utf8 ? " (each row scaled separately, · means zero, blank means no data)" : "";
+  io.out("Completed runs by event" + legend);
+  io.out("Group\tEvent\tRuns" + (utf8 ? "\tActivity trend" : ""));
+  for (const group of groups) {
+    for (const [event, count] of Object.entries(group.totals.activity)) {
+      if (!count) continue;
+      const columns = [plain(group.label), event, String(count)];
+      if (utf8) {
+        const values = group.buckets.map(({ stats }) => stats?.activity[event] ?? null);
+        columns.push(sparkline(values, "·"));
+      }
+      io.out(columns.join("\t"));
+    }
   }
 }
 
@@ -217,9 +235,14 @@ function writeCsv(io: Io, report: Report) {
   for (const red of report.red) row({ kind: "red", ...red });
 }
 
-function sparkline(values: (number | null)[]): string {
+function sparkline(values: (number | null)[], zero = "▁"): string {
   const peak = values.reduce<number>((max, value) => Math.max(max, value ?? 0), 1);
-  return values.map((value) => (value === null ? " " : "▁▂▃▄▅▆▇█"[Math.round((7 * value) / peak)])).join("");
+  return values
+    .map((value) => {
+      if (value === null) return " ";
+      return value === 0 ? zero : "▁▂▃▄▅▆▇█"[Math.round((7 * value) / peak)];
+    })
+    .join("");
 }
 
 function writeTraffic(io: Io, report: Traffic) {

@@ -40,6 +40,11 @@ Source: `workflow_runs`. Only runs with `status = completed` count unless stated
 "Runs for a failing default branch" is the number that drives the status bar item and the
 notification.
 
+The CI table shows the elapsed time since the first recorded failure after the last
+success, even when that failure predates the chart range. It rounds down to whole
+seconds, minutes, hours or days and keeps the original timestamps alongside the age.
+JSON and CSV retain the exact `since` and `latest` values.
+
 ## Traffic
 
 Source: `traffic_daily`, `traffic_referrers`, `traffic_paths`.

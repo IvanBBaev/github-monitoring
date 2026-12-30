@@ -102,7 +102,7 @@ export function reportCommand(store: Store, io: Io, args: ReturnType<typeof pars
   const report = ciReport(selection.rows, selection.repos, range, by, now);
   if (args.json) io.out(JSON.stringify(report, null, 2));
   else if (args.csv) writeCsv(io, report);
-  else writeTable(io, report);
+  else writeTable(io, report, now);
   return report.red.length && !args.noFail ? EXIT.problems : EXIT.ok;
 }
 
@@ -121,7 +121,7 @@ function percent(rate: number | null, count: number, total: number): string {
   return total < 5 ? `${value} (${count} of ${total})` : value;
 }
 
-function writeTable(io: Io, report: Report) {
+function writeTable(io: Io, report: Report, now: Date) {
   const utf8 = /utf-?8/i.test(io.env.LC_ALL || io.env.LC_CTYPE || io.env.LANG || "");
   io.out(`CI by ${report.by}, ${report.range} (${report.bucket}, UTC) from stored workflow runs`);
   if (!report.groups.length) io.out("No completed runs in this range.");
@@ -153,7 +153,9 @@ function writeTable(io: Io, report: Report) {
   if (report.groups.length) writeActivity(io, report.groups, utf8);
   io.out(`Red on default branches: ${report.red.length}`);
   for (const red of report.red) {
-    io.out(plain(`${red.repo} / ${red.workflow} since ${red.since}, latest ${red.latest} ${red.url}`));
+    const age = elapsedTime(Math.floor((now.getTime() - Date.parse(red.since)) / 1000));
+    const label = `${red.repo} / ${red.workflow} since ${red.since} (red for ${age})`;
+    io.out(plain(`${label}, latest ${red.latest} ${red.url}`));
   }
 }
 
@@ -356,7 +358,7 @@ function writeTrafficCsv(io: Io, report: Traffic) {
   }
 }
 
-function pushAge(seconds: number | null): string {
+function elapsedTime(seconds: number | null): string {
   if (seconds === null) return "-";
   if (seconds < 60) return `${seconds}s`;
   if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
@@ -394,7 +396,7 @@ function writeOverview(io: Io, report: ReturnType<typeof overviewReport>, csv: b
       [
         plain(repo.repo),
         repo.ci,
-        pushAge(repo.pushAgeSeconds),
+        elapsedTime(repo.pushAgeSeconds),
         repo.issuesAndPullRequests ?? "-",
         repo.stars ?? "-",
         delta === null ? "-" : delta > 0 ? `+${delta}` : delta,

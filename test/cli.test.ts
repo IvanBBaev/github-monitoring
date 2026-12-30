@@ -154,6 +154,34 @@ test("the CI table shows event totals and distinguishes zero activity from gaps"
   assert.equal(github.log.length, requests);
 });
 
+test("the CI table ages each red streak from its first failure, including before the chart", async (t) => {
+  const first = "2026-03-01T01:30:00+01:00";
+  github.repos[0]!.runs = [
+    { id: 1, created_at: "2026-02-20T00:00:00Z", conclusion: "failure" },
+    { id: 2, created_at: "2026-02-28T00:00:00Z", conclusion: "success" },
+    { id: 3, created_at: first, conclusion: "timed_out" },
+    { id: 4, created_at: "2026-03-14T00:00:00Z", head_branch: "topic" },
+    { id: 5, created_at: "2026-03-15T23:00:00Z", conclusion: "failure" },
+    { id: 6, created_at: "2026-03-16T00:28:30Z", workflow_id: 2, name: "Unit", conclusion: "failure" },
+    { id: 7, created_at: "2026-03-16T00:29:00Z", status: "queued", conclusion: null },
+  ];
+  const collected = await cli(["collect", "--areas=runs", "--repo=me/app"]);
+  assert.equal(collected.code, 0, collected.err);
+  const requests = github.log.length;
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-03-16T00:30:00Z") });
+  const args = ["report", "ci", "--range=14d"];
+  const table = await cli(args);
+  assert.equal(table.code, 1, table.err);
+  assert.ok(table.out.includes(`me/app / CI since ${first} (red for 15d), latest 2026-03-15T23:00:00Z`));
+  assert.ok(table.out.includes("me/app / Unit since 2026-03-16T00:28:30Z (red for 1m)"));
+
+  t.mock.timers.tick(30_000);
+  const later = await cli([...args, "--no-fail"]);
+  assert.equal(later.code, 0);
+  assert.ok(later.out.includes("(red for 2m)"));
+  assert.equal(github.log.length, requests);
+});
+
 test("repos lists, untracks and tracks", async () => {
   await cli(["collect"]);
   const untracked = await cli(["repos", "untrack", "me/private-tool"]);

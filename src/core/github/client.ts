@@ -99,6 +99,7 @@ export class GitHubClient {
   /** Requests answered with 304 and served from the cache. */
   notModified = 0;
   rateLimit: RateLimit | undefined;
+  #depleted: Pick<RateLimit, "remaining" | "resetAt"> | undefined;
 
   readonly #token: string;
   readonly #baseUrl: string;
@@ -194,8 +195,8 @@ export class GitHubClient {
     this.#signal?.throwIfAborted();
     this.#assertOwnOrigin(url);
     if (this.#remainingBudget === 0) throw new RequestBudgetError("Request budget reached.");
-    const limit = this.rateLimit;
-    if (limit && limit.remaining <= this.#reserve && this.#now() < limit.resetAt.getTime()) {
+    const limit = this.#depleted;
+    if (limit && this.#now() < limit.resetAt.getTime()) {
       throw new RateLimitError(
         0,
         method,
@@ -262,12 +263,27 @@ export class GitHubClient {
   }
 
   #readRateLimit(headers: Headers): void {
-    const limit = Number(headers.get("x-ratelimit-limit"));
-    const remaining = headers.get("x-ratelimit-remaining");
-    const reset = Number(headers.get("x-ratelimit-reset"));
-    if (remaining === null || !Number.isFinite(limit) || !Number.isFinite(reset) || reset === 0) return;
-    this.rateLimit = { limit, remaining: Number(remaining), resetAt: new Date(reset * 1000) };
+    // Collection finalization serializes this snapshot. An invalid Date would
+    // roll back an otherwise successful collection when toISOString() runs.
+    const limit = headerCount(headers.get("x-ratelimit-limit"));
+    const remaining = headerCount(headers.get("x-ratelimit-remaining"));
+    const reset = headerCount(headers.get("x-ratelimit-reset"));
+    if (remaining === undefined || !reset) return;
+    const resetAt = new Date(reset * 1000);
+    if (!Number.isFinite(resetAt.getTime())) return;
+    // Concurrent responses can arrive out of order. An earlier reset must
+    // not shorten an active reserve, even if one response omits the total.
+    if (remaining <= this.#reserve && (!this.#depleted || resetAt >= this.#depleted.resetAt)) {
+      this.#depleted = { remaining, resetAt };
+    }
+    if (limit !== undefined) this.rateLimit = { limit, remaining, resetAt };
   }
+}
+
+function headerCount(value: string | null): number | undefined {
+  if (value === null || !/^\d+$/.test(value)) return undefined;
+  const count = Number(value);
+  return Number.isSafeInteger(count) ? count : undefined;
 }
 
 // /user/repos has page numbers but no total_count. Appending a repository after

@@ -41,8 +41,8 @@ Required behaviour:
 | Wrapped lists | `itemsKey` unwraps lists such as `{ workflow_runs: [...] }`. A response that is not a list is an error |
 | Conditional requests | For a GET with a cache entry send `If-None-Match`. On `304` use the cached body and follow the response's `Link` header when present, otherwise the cached next-page URL. On `200` with an `ETag` store body, ETag and next-page URL. A `304` does not count against the rate limit |
 | Repository listing | A `304` without `Link` on a full final page of `/user/repos` cannot confirm the end of the list. Request the next page under the same cache, rate limit and request budget before accepting the listing |
-| Rate limit, reading | After every response read `x-ratelimit-limit`, `-remaining`, `-reset` into `client.rateLimit` |
-| Rate limit, reserve | Before sending: if `remaining <= reserve` and the reset time is in the future, throw `RateLimitError` without sending. The reserve leaves room for the user's other tools on the same token |
+| Rate limit, reading | After every response read `x-ratelimit-limit`, `-remaining`, `-reset` into `client.rateLimit`. Keep the last complete snapshot if any counter is missing, malformed or outside the safe integer range, or the reset is not a valid positive Unix timestamp. |
+| Rate limit, reserve | Before sending: if `remaining <= reserve` and the reset time is in the future, throw `RateLimitError` without sending. A valid remaining count and reset time still protect the reserve if the total is missing. The reserve leaves room for the user's other tools on the same token |
 | Rate limit, refusal | A `403` or `429` with `x-ratelimit-remaining: 0`, or with a `Retry-After` header (secondary limit), is a `RateLimitError` carrying the time to retry at |
 | 202 | With `retryOn202`, wait 1 s, 2 s, 4 s, 8 s between attempts, five attempts in all, then throw "still computing". Without the option, return the response |
 | Errors | Any other non-2xx is a `GitHubError { status, method, url, message }`, where the message is the `message` field of GitHub's JSON body, or the first 200 characters of the body |

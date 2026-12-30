@@ -316,3 +316,94 @@ test("an aborted client sends nothing", async () => {
   await assert.rejects(client({ signal: AbortSignal.abort() }).get("/user"), { name: "AbortError" });
   assert.equal(github.log.length, 0);
 });
+
+test("malformed headers cannot replace a serializable rate snapshot", async () => {
+  const valid = {
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4000",
+    "x-ratelimit-reset": "2000000000",
+  };
+  const headers = new Headers(valid);
+  const api = client({ now: () => 0, fetch: () => Promise.resolve(new Response("{}", { headers })) });
+  await api.get("/user");
+  const expected = { limit: 5000, remaining: 4000, resetAt: new Date(2000000000000) };
+  assert.deepEqual(api.rateLimit, expected);
+  for (const [name, value] of [
+    ["x-ratelimit-reset", "8640000000001"],
+    ["x-ratelimit-reset", "0"],
+    ["x-ratelimit-remaining", "unknown"],
+    ["x-ratelimit-remaining", "-1"],
+    ["x-ratelimit-remaining", ""],
+    ["x-ratelimit-remaining", "1.5"],
+    ["x-ratelimit-limit", "9007199254740992"],
+  ] as const) {
+    headers.set(name, value);
+    await api.get("/user");
+    assert.deepEqual(api.rateLimit, expected);
+    assert.equal(api.rateLimit?.resetAt.toISOString(), expected.resetAt.toISOString());
+    headers.set(name, valid[name]);
+  }
+  headers.delete("x-ratelimit-limit");
+  await api.get("/user");
+  assert.deepEqual(api.rateLimit, expected);
+  headers.set("x-ratelimit-limit", "5000");
+  headers.set("x-ratelimit-remaining", "0");
+  await api.get("/user");
+  assert.equal(api.rateLimit?.remaining, 0);
+  await assert.rejects(api.get("/user"), RateLimitError);
+});
+
+test("an omitted total cannot bypass the reserve", async () => {
+  const headers = { "x-ratelimit-remaining": "1", "x-ratelimit-reset": "20" };
+  let time = 0;
+  const api = client({
+    now: () => time,
+    reserve: 1,
+    fetch: () => Promise.resolve(new Response("{}", { headers })),
+  });
+  await api.get("/user");
+  assert.equal(api.rateLimit, undefined);
+  await assert.rejects(api.get("/user"), RateLimitError);
+  assert.equal(api.requests, 1);
+  time = 20000;
+  await api.get("/user");
+  assert.equal(api.requests, 2);
+});
+
+test("a delayed partial response cannot shorten a concurrent reserve", async () => {
+  let time = 0;
+  let respond!: (response: Response) => void;
+  const delayed = new Promise<Response>((resolve) => {
+    respond = resolve;
+  });
+  let first = true;
+  const api = client({
+    now: () => time,
+    fetch: () => {
+      if (first) {
+        first = false;
+        return delayed;
+      }
+      return Promise.resolve(
+        new Response("{}", {
+          headers: {
+            "x-ratelimit-limit": "5000",
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-reset": "100",
+          },
+        }),
+      );
+    },
+  });
+  const slow = api.get("/user");
+  await api.get("/user/repos");
+  respond(new Response("{}", { headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "20" } }));
+  await slow;
+  time = 30_000;
+  await assert.rejects(api.get("/user"), (error: unknown) => {
+    assert.ok(error instanceof RateLimitError);
+    assert.equal(error.resetAt?.getTime(), 100_000);
+    return true;
+  });
+  assert.equal(api.requests, 2);
+});

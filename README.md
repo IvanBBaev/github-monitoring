@@ -24,6 +24,7 @@ npm install && npm run build
 export GH_TOKEN=...            # see below; or sign in with `gh auth login`
 node dist/cli.js collect       # fetch everything into ~/.github-monitoring/data.db
 node dist/cli.js status        # what is stored, how the last collection went
+node dist/cli.js doctor        # check Node and the existing store without migrating it
 node dist/cli.js repos         # which repositories are tracked
 node dist/cli.js report ci     # stored results for the last 30 days, grouped by workflow
 node dist/cli.js report overview # one row per tracked repository
@@ -32,6 +33,11 @@ node dist/cli.js repos untrack owner/name
 ```
 
 `node dist/cli.js --help` lists every option and exit code.
+
+`doctor` currently checks the Node version, SQLite schema version and required tables offline.
+It opens the selected store read-only and never creates a missing database or runs migrations.
+Use `doctor --db path/to/data.db --json` for structured diagnostics. Exit code 1 means a local
+check failed. Token, account, permission and rate-limit checks are still planned.
 
 `collect` refreshes the workflow list for each tracked repository. Use
 `collect --areas workflows --repo owner/name` to refresh just that list and the repository

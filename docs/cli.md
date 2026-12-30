@@ -131,10 +131,18 @@ Raw rows of one table, for spreadsheets and other tools.
 
 ### `doctor` (M2)
 
-Checks and explains: Node version, store opens and its schema version, token found and from
-where, the account, granted scopes (from the `x-oauth-scopes` header for classic tokens),
-rate limit, and for each area one probe request against one repository to show which
-permissions are missing. Prints a fix for every failed check.
+```
+github-monitoring doctor [--db <path>] [--json]
+```
+
+The offline checks report the Node version, whether the store opens read-only, its schema
+version and the presence of the required tables. The command never creates a missing store
+or upgrades an older schema. It exits 1 on a failed check and suggests a fix. JSON output
+includes `offline`, `ok`, `node` and `store`. Each check has a nullable `fix` field.
+
+Online checks are planned separately. They cover token source, account, granted scopes
+(from the `x-oauth-scopes` header for classic tokens), rate limit and one permission
+probe per area against one repository.
 
 ### `vacuum` (M7)
 

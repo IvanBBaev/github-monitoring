@@ -5,6 +5,7 @@ import { defaultStorePath } from "../core/paths.js";
 import { Store } from "../core/store/store.js";
 import { version } from "../core/version.js";
 import { collectCommand } from "./commands/collect.js";
+import { doctorCommand } from "./commands/doctor.js";
 import { exportCommand, parseExport } from "./commands/export.js";
 import { parseReport, reportCommand } from "./commands/report.js";
 import { reposCommand } from "./commands/repos.js";
@@ -19,6 +20,7 @@ Commands:
     --repo <owner/name>         Only this repository; can be repeated
     --quiet                     Print problems only
   status                      Show what is stored and how the last collection went
+  doctor                      Check Node and the local store schema offline, without migration
   report overview             Show CI, last push, open issues and PRs, stars and views per repository
     --range <range>             14d, 30d (default), 90d, 1y or all
     --repo <owner/name>         Select a repository by name; can be repeated
@@ -57,6 +59,7 @@ Exit codes: 0 success, 1 finished with problems, 2 wrong usage, 3 rate limit ran
 /** Options that belong to one command. Given to another command they are a usage error. */
 const COMMAND_OPTIONS: Record<string, string[]> = {
   collect: ["areas", "repo", "quiet"],
+  doctor: [],
   export: ["repo", "format", "since", "csv"],
   report: ["range", "by", "repo", "csv", "no-fail"],
   status: [],
@@ -122,6 +125,7 @@ async function run(argv: string[], io: Io): Promise<number> {
   const report = command === "report" ? parseReport(rest, values) : undefined;
 
   const path = values.db ?? (io.env["GITHUB_MONITORING_DB"] || defaultStorePath());
+  if (command === "doctor") return doctorCommand(path, io, values.json ?? false);
   // The store holds data of private repositories: a directory we create is for the owner only.
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const store = new Store(path);

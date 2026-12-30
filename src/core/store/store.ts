@@ -325,6 +325,21 @@ export class Store implements HttpCache {
 
   // --- Workflow runs --------------------------------------------------------
 
+  /** Latest completed attempts for the selected repositories, including history before a report window. */
+  completedRuns(repoIds: readonly number[]): RunInput[] {
+    if (repoIds.length === 0) return [];
+    return this.query(
+      `SELECT id, repo_id AS repoId, workflow_id AS workflowId, name, head_branch AS headBranch,
+              head_sha AS headSha, event, status, conclusion, run_attempt AS runAttempt,
+              created_at AS createdAt, run_started_at AS runStartedAt, updated_at AS updatedAt,
+              html_url AS htmlUrl
+         FROM workflow_runs
+        WHERE status = 'completed' AND repo_id IN (SELECT value FROM json_each(?))
+        ORDER BY repo_id, created_at, id`,
+      JSON.stringify(repoIds),
+    ) as unknown as RunInput[];
+  }
+
   /** Whether the stored run already says the same, which lets the collector stop paging. */
   hasRun(run: RunInput): boolean {
     const stored = this.#db

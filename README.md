@@ -8,10 +8,9 @@ and daily star and fork counts, into a SQLite file on your machine.
 
 Not affiliated with GitHub.
 
-**Status: early.** The collector and its command line work against a simulated GitHub and have
-not been proven on real accounts yet. Reports, charts and a VS Code extension for viewing and
-managing repositories are specified in [docs/](docs/README.md) but not built. Nothing is
-published to npm or the Marketplace.
+**Status: early.** The collector and offline CI report use simulated GitHub data in tests.
+Real accounts still need verification. Further reports, charts and the VS Code extension are
+planned in [docs/](docs/README.md). Nothing is published to npm or the Marketplace.
 
 ## Try it
 
@@ -26,10 +25,30 @@ export GH_TOKEN=...            # see below; or sign in with `gh auth login`
 node dist/cli.js collect       # fetch everything into ~/.github-monitoring/data.db
 node dist/cli.js status        # what is stored, how the last collection went
 node dist/cli.js repos         # which repositories are tracked
+node dist/cli.js report ci     # stored results for the last 30 days, grouped by workflow
 node dist/cli.js repos untrack owner/name
 ```
 
 `node dist/cli.js --help` lists every option and exit code.
+
+### CI reports
+
+`report ci` reads the local store without a token. It covers tracked repositories by default.
+Repeat `--repo owner/name` to select repositories, including previously collected untracked ones.
+Names match regardless of case. An unknown or disappeared repository returns exit code 1.
+
+```bash
+node dist/cli.js report ci --by repo --range 90d --json > ci.json
+node dist/cli.js report ci --by branch --range 14d --repo owner/name --csv > ci.csv
+```
+
+Ranges are `14d`, `30d`, `90d`, `1y` and `all`. CSV rows use `kind` to distinguish group totals,
+time buckets and red workflows. Missing observations have blank cells. JSON and CSV rates
+are fractions between 0 and 1. See [CI metrics](docs/metrics.md#ci) for the definitions.
+
+The report exits 1 if a workflow's latest completed run on its default branch failed,
+even if that run predates the selected range. Use `--no-fail` to keep reporting red workflows
+without failing a script for that reason.
 
 ### Token
 

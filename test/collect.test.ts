@@ -374,6 +374,40 @@ test("a workflow permission failure leaves other areas and read-only repositorie
   assert.equal(store.counts().runs, 3);
 });
 
+test("a missing or inconsistent workflow count cannot erase the last complete list", async () => {
+  const selected = { areas: ["workflows"], repos: ["me/app"] };
+  github.repos[0]!.workflows = [workflow(4)];
+  await run(selected);
+  for (const total_count of [undefined, "1", -1, 0, 2]) {
+    github.failures.set("/repos/me/app/actions/workflows", {
+      status: 200,
+      body: JSON.stringify({ total_count, workflows: [workflow(1)] }),
+    });
+    const result = await run(selected);
+    assert.equal(result.errors[0]?.area, "workflows");
+    assert.match(result.errors[0]?.message ?? "", /Invalid workflow count|Incomplete workflow list/);
+    assert.deepEqual(store.query("SELECT id FROM workflows"), [{ id: 4 }]);
+  }
+});
+
+test("a changed workflow count rejects the refresh even if the last page's total matches", async () => {
+  const selected = { areas: ["workflows"], repos: ["me/app"] };
+  github.repos[0]!.workflows = [workflow(4)];
+  await run(selected);
+  github.failures.set("/repos/me/app/actions/workflows", {
+    status: 200,
+    body: JSON.stringify({ total_count: 3, workflows: [workflow(1)] }),
+    headers: { link: `<${github.url}/second>; rel="next"` },
+  });
+  github.failures.set("/second", {
+    status: 200,
+    body: JSON.stringify({ total_count: 2, workflows: [workflow(2)] }),
+  });
+  const result = await run(selected);
+  assert.match(result.errors[0]?.message ?? "", /Workflow count changed/);
+  assert.deepEqual(store.query("SELECT id FROM workflows"), [{ id: 4 }]);
+});
+
 test("invalid or duplicate workflows cannot replace a good list", async () => {
   const selected = { areas: ["workflows"], repos: ["me/app"] };
   github.repos[0]!.workflows = [workflow(4)];

@@ -44,6 +44,7 @@ check failed. Token, account, permission and rate-limit checks are still planned
 `collect --areas workflows --repo owner/name` to refresh just that list and the repository
 metadata. CI reports use the current workflow name when available and keep the recorded
 run name for removed workflows. A failed refresh leaves the previous list in place.
+This includes missing or changing workflow counts and lists that end before the reported total.
 
 `backfill runs` requests older history for tracked repositories, starting with the current
 UTC month. Repeat `--repo owner/name` to restrict the list. Use `--since YYYY-MM` to stop

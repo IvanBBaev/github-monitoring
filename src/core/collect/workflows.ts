@@ -9,8 +9,18 @@ export async function collectWorkflows(
   checkActive: () => void,
 ): Promise<void> {
   const workflows: ApiWorkflow[] = [];
+  let total: number | undefined;
   for await (const page of client.pages<ApiWorkflow>(`/repos/${repo.fullName}/actions/workflows`, {
     itemsKey: "workflows",
+    onTotalCount: (value) => {
+      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+        throw new Error("Invalid workflow count in the response.");
+      }
+      if (total !== undefined && total !== value) {
+        throw new Error("Workflow count changed during collection. Retry the refresh.");
+      }
+      total = value;
+    },
   })) {
     checkActive();
     for (const workflow of page) {
@@ -26,6 +36,8 @@ export async function collectWorkflows(
       workflows.push(workflow);
     }
   }
+  // The store replaces this repository's entire list, including any rows missing here.
+  if (workflows.length !== total) throw new Error("Incomplete workflow list. Retry the refresh.");
   store.transaction(() => {
     checkActive();
     store.putWorkflows(repo.id, workflows);

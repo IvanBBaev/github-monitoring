@@ -2,11 +2,14 @@ import type { CollectionRow, Store } from "../../core/store/store.js";
 import { EXIT, type Io } from "../io.js";
 
 export function statusCommand(store: Store, path: string, io: Io, json: boolean): number {
-  const counts = store.counts();
-  const last = store.lastCollection();
-  const login = store.getMeta("account_login");
-  const host = store.getMeta("account_host")?.replace(/^api\./, "");
-  const limit = JSON.parse(store.getMeta("rate_limit") ?? "null") as {
+  const { counts, last, login, host, rate } = store.readSnapshot(() => ({
+    counts: store.counts(),
+    last: store.lastCollection(),
+    login: store.getMeta("account_login"),
+    host: store.getMeta("account_host")?.replace(/^api\./, ""),
+    rate: store.getMeta("rate_limit"),
+  }));
+  const limit = JSON.parse(rate ?? "null") as {
     limit: number;
     remaining: number;
     resetAt: string;

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { statusCommand } from "../src/cli/commands/status.js";
 import { main } from "../src/cli/main.js";
 import { CollectionLock } from "../src/core/store/lock.js";
 import { Store } from "../src/core/store/store.js";
@@ -39,6 +40,44 @@ async function cli(args: string[], env: Record<string, string> = {}) {
   });
   return { code, out: out.join("\n"), err: err.join("\n") };
 }
+
+test("status reads counts, collection and account from the same snapshot", () => {
+  const reader = new Store(db);
+  const writer = new Store(db);
+  try {
+    const counts = reader.counts.bind(reader);
+    reader.counts = () => {
+      const previous = counts();
+      writer.transaction(() => {
+        writer.startCollection("2026-12-30T00:00:00Z", "cli", ["traffic"]);
+        writer.setMeta("account_login", "later");
+        writer.setMeta("account_host", "api.github.com");
+        writer.putViews(1, [{ day: "2026-12-30", count: 5, uniques: 2 }]);
+      });
+      return previous;
+    };
+    const out: string[] = [];
+    const code = statusCommand(
+      reader,
+      db,
+      { env: {}, out: (line) => out.push(line), err: (message) => assert.fail(message) },
+      true,
+    );
+    assert.equal(code, 0);
+    const status = JSON.parse(out.join("\n")) as {
+      account: unknown;
+      lastCollection: unknown;
+      counts: { trafficDays: number };
+    };
+    assert.equal(status.account, null);
+    assert.equal(status.lastCollection, null);
+    assert.equal(status.counts.trafficDays, 0);
+    assert.equal(counts().trafficDays, 1);
+  } finally {
+    writer.close();
+    reader.close();
+  }
+});
 
 test("collect, then status reports what was stored", async () => {
   const collected = await cli(["collect"]);

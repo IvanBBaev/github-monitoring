@@ -5,6 +5,7 @@ import { defaultStorePath } from "../core/paths.js";
 import { Store } from "../core/store/store.js";
 import { version } from "../core/version.js";
 import { collectCommand } from "./commands/collect.js";
+import { exportCommand, parseExport } from "./commands/export.js";
 import { parseReport, reportCommand } from "./commands/report.js";
 import { reposCommand } from "./commands/repos.js";
 import { statusCommand } from "./commands/status.js";
@@ -28,6 +29,10 @@ Commands:
     --range <range>             14d (default), 30d, 90d, 1y or all
     --repo <owner/name>         Select a repository by name; can be repeated
     --csv                       Print a table instead of text or JSON
+  export <table>              Export stored repository data as CSV or JSON
+    --format <format>           csv (default) or json
+    --since <YYYY-MM-DD>        Include rows from this UTC day onward
+    --repo <owner/name>         Select a repository by name; can be repeated
   repos                       List repositories and whether each one is tracked
   repos track <name>...       Track repositories (owner/name), or --all
   repos untrack <name>...     Stop tracking repositories, or --all
@@ -48,6 +53,7 @@ Exit codes: 0 success, 1 finished with problems, 2 wrong usage, 3 rate limit ran
 /** Options that belong to one command. Given to another command they are a usage error. */
 const COMMAND_OPTIONS: Record<string, string[]> = {
   collect: ["areas", "repo", "quiet"],
+  export: ["repo", "format", "since", "csv"],
   report: ["range", "by", "repo", "csv", "no-fail"],
   status: [],
   repos: ["all"],
@@ -76,6 +82,8 @@ async function run(argv: string[], io: Io): Promise<number> {
       json: { type: "boolean" },
       areas: { type: "string" },
       repo: { type: "string", multiple: true },
+      format: { type: "string", multiple: true },
+      since: { type: "string", multiple: true },
       range: { type: "string", multiple: true },
       by: { type: "string", multiple: true },
       csv: { type: "boolean" },
@@ -103,9 +111,10 @@ async function run(argv: string[], io: Io): Promise<number> {
       throw new UsageError(`"${command}" has no option --${option}.`);
     }
   }
-  if (command !== "repos" && command !== "report" && rest.length > 0) {
+  if (command !== "repos" && command !== "report" && command !== "export" && rest.length > 0) {
     throw new UsageError(`"${command}" takes no arguments, got "${rest.join(" ")}".`);
   }
+  const exportArgs = command === "export" ? parseExport(rest, values) : undefined;
   const report = command === "report" ? parseReport(rest, values) : undefined;
 
   const path = values.db ?? (io.env["GITHUB_MONITORING_DB"] || defaultStorePath());
@@ -114,6 +123,7 @@ async function run(argv: string[], io: Io): Promise<number> {
   const store = new Store(path);
   const json = values.json ?? false;
   try {
+    if (exportArgs) return exportCommand(store, io, exportArgs);
     if (report) return reportCommand(store, io, report);
     switch (command) {
       case "collect":

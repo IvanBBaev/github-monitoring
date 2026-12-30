@@ -1,3 +1,4 @@
+import { csvCell, repoNames, selectRepos } from "../report-options.js";
 import { ciReport, type Stats } from "../../core/metrics/ci.js";
 import { reportWindow } from "../../core/metrics/range.js";
 import { trafficReport } from "../../core/metrics/traffic.js";
@@ -34,13 +35,7 @@ export function parseReport(args: string[], options: Options) {
     "all",
   ]);
   const by = choice("by", options.by, ["workflow", "repo", "branch"]);
-  const names = new Set<string>();
-  for (const name of options.repo ?? []) {
-    if (!/^[a-z0-9][\w-]*\/(?!\.{1,2}$)[\w.-]+$/i.test(name)) {
-      throw new UsageError("Use --repo owner/name.");
-    }
-    names.add(name.toLowerCase());
-  }
+  const names = repoNames(options.repo);
   return { kind, range, by, names, csv: options.csv, json: options.json, noFail: options["no-fail"] };
 }
 
@@ -55,18 +50,8 @@ function choice<T extends string>(option: string, values: string[] | undefined, 
 
 export function reportCommand(store: Store, io: Io, args: ReturnType<typeof parseReport>): number {
   const { names, range, by } = args;
-  const repos = store.listRepos().filter((repo) => {
-    if (repo.gone) return false;
-    return names.size ? names.has(repo.fullName.toLowerCase()) : repo.tracked;
-  });
-  if (names.size) {
-    const found = new Set(repos.map((repo) => repo.fullName.toLowerCase()));
-    const missing = [...names].filter((name) => !found.has(name));
-    if (missing.length) {
-      for (const name of missing) io.err(`Not found: ${name}`);
-      return EXIT.problems;
-    }
-  }
+  const repos = selectRepos(store, io, names);
+  if (!repos) return EXIT.problems;
   const ids = repos.map((repo) => repo.id);
   const now = new Date();
   if (args.kind === "traffic") {
@@ -138,13 +123,6 @@ function writeTable(io: Io, report: Report) {
   for (const red of report.red) {
     io.out(plain(`${red.repo} / ${red.workflow} since ${red.since}, latest ${red.latest} ${red.url}`));
   }
-}
-
-function csvCell(value: string | number | null | undefined): string {
-  if (typeof value !== "string") return String(value ?? "");
-  // CSV quoting alone does not stop spreadsheets from evaluating formula-like names.
-  const text = /^\s*[=+@-]|^[\t\r\n]/.test(value) ? "'" + value : value;
-  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
 function writeCsv(io: Io, report: Report) {

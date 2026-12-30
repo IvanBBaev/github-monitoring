@@ -1,0 +1,163 @@
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, beforeEach, test } from "node:test";
+import { main } from "../src/cli/main.js";
+import { Store, type RepoInput } from "../src/core/store/store.js";
+
+const directory = mkdtempSync(join(tmpdir(), "ghmon-export-"));
+let db: string;
+let counter = 0;
+beforeEach(() => {
+  db = join(directory, `export-${++counter}.db`);
+});
+after(() => rmSync(directory, { recursive: true, force: true }));
+
+async function cli(...args: string[]) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await main(["export", ...args], {
+    env: { GITHUB_MONITORING_DB: db, PATH: "" },
+    out: (line) => out.push(line),
+    err: (line) => err.push(line),
+  });
+  return { code, out: out.join("\n"), err: err.join("\n") };
+}
+
+const repo: RepoInput = {
+  id: 1,
+  fullName: "me/One",
+  private: true,
+  fork: false,
+  archived: false,
+  defaultBranch: "main",
+  canPush: true,
+  canAdmin: false,
+  description: "Test",
+  homepage: null,
+  topics: ["test"],
+  pushedAt: null,
+};
+const day = "2024-02-29";
+
+function seed() {
+  const store = new Store(db);
+  try {
+    store.upsertRepo({ ...repo, id: 3, fullName: "me/gone" }, "2024-02-28");
+    store.upsertRepo(repo, day);
+    store.upsertRepo({ ...repo, id: 2, fullName: "me/two" }, day);
+    store.markGone(day);
+    store.setTracked(["me/two"], false);
+    store.putSnapshot(1, day, { stars: 2, forks: 3, openIssues: 1, sizeKb: 10 });
+    store.putViews(1, [
+      { day, count: 0, uniques: 0 },
+      { day: "2024-02-28", count: 20, uniques: 5 },
+    ]);
+    store.putViews(2, [{ day, count: 3, uniques: 1 }]);
+    store.putViews(3, [{ day, count: 7, uniques: 3 }]);
+    store.putReferrers(1, day, [{ referrer: " =SUM(A1)", count: 2, uniques: 1 }]);
+    store.putPaths(1, day, [{ path: "/a", title: 'a, "b"\nc', count: 1, uniques: 1 }]);
+    for (const id of [3, 1, 2]) {
+      store.putRun({
+        id,
+        repoId: 1,
+        workflowId: 42,
+        name: "test",
+        headBranch: "main",
+        headSha: "abc",
+        event: "push",
+        status: "queued",
+        conclusion: null,
+        runAttempt: 1,
+        createdAt: id === 2 ? "2024-02-28T23:59:59Z" : "2024-02-29T00:00:00Z",
+        runStartedAt: null,
+        updatedAt: "2024-03-01T10:00:00Z",
+        htmlUrl: "https://example.test/run",
+      });
+    }
+  } finally {
+    store.close();
+  }
+}
+
+test("export rejects internal tables, malformed days and conflicting options before opening a database", async () => {
+  for (const args of [
+    [],
+    ["http_cache"],
+    ["meta"],
+    ["collections"],
+    ["constructor"],
+    ["repos", "other"],
+    ["repos", "--repo", "owner"],
+    ["repos", "--format", "xml"],
+    ["repos", "--format", "json", "--csv"],
+    ["repos", "--since", "2024-01-03", "--since", "2024-02-20"],
+    ["repos", "--since", "2023-02-29"],
+    ["repos", "--since", "2024-13-01"],
+    ["repos", "--since", "2024-2-1"],
+    ["repos", "--range", "30d"],
+  ]) {
+    const result = await cli(...args);
+    assert.equal(result.code, 2, args.join(" "));
+    assert.equal(result.out, "");
+    assert.equal(existsSync(db), false);
+  }
+});
+
+test("export keeps headers or an empty JSON array when nothing has been collected", async () => {
+  assert.deepEqual(await cli("repo_snapshots"), {
+    code: 0,
+    err: "",
+    out: "repo_id,day,stars,forks,open_issues,size_kb",
+  });
+  assert.equal((await cli("repos", "--json")).out, "[]");
+});
+
+test("default selection is tracked, explicit names are case insensitive and unknown names stop the export", async () => {
+  seed();
+  const values = JSON.parse((await cli("repos", "--json")).out) as { id: number; topics: string }[];
+  assert.deepEqual(
+    values.map((row) => row.id),
+    [1],
+  );
+  assert.equal(values[0]?.topics, '["test"]');
+  assert.equal((await cli("repos", "--since", "2024-03-01")).out.split("\n").length, 1);
+  const two = await cli("traffic_daily", "--repo", "ME/two", "--repo", "me/TWO", "--csv");
+  assert.deepEqual(two.out.split("\n").slice(1), ["2,2024-02-29,3,1,,"]);
+  const gone = await cli("repos", "--repo", "me/one", "--repo", "me/gone");
+  assert.equal(gone.code, 1);
+  assert.equal(gone.out, "");
+  assert.match(gone.err, /me\/gone/);
+});
+
+test("calendar filter includes its first day and preserves zeros and nulls", async () => {
+  seed();
+  const rows = await cli("traffic_daily", "--format", "json", "--since", day);
+  assert.deepEqual(JSON.parse(rows.out), [
+    { repo_id: 1, day, views: 0, view_uniques: 0, clones: null, clone_uniques: null },
+  ]);
+  const snapshots = await cli("repo_snapshots", "--since", day);
+  assert.equal(snapshots.out.split("\n")[1], "1,2024-02-29,2,3,1,10");
+});
+
+test("CSV protects spreadsheet cells and quotes embedded newlines while JSON keeps original strings", async () => {
+  seed();
+  const source = await cli("traffic_referrers", "--format", "csv");
+  assert.equal(source.out.split("\n")[1], "1,2024-02-29,' =SUM(A1),2,1");
+  const referrers = JSON.parse((await cli("traffic_referrers", "--json")).out) as { referrer: string }[];
+  assert.equal(referrers[0]?.referrer, " =SUM(A1)");
+  assert.ok((await cli("traffic_paths")).out.endsWith('1,2024-02-29,/a,"a, ""b""\nc",1,1'));
+});
+
+test("runs use creation time, include in-flight attempts and sort ties by id", async () => {
+  seed();
+  const result = await cli("workflow_runs", "--json", "--since", day);
+  const rows = JSON.parse(result.out) as { id: number; status: string; conclusion: string | null }[];
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    [1, 3],
+  );
+  assert.equal(rows[0]?.status, "queued");
+  assert.equal(rows[0]?.conclusion, null);
+});

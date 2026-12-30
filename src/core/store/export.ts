@@ -1,11 +1,11 @@
-import { runDaySql, type Store } from "./store.js";
+import { runDaySql, seenDaySql, type Store } from "./store.js";
 
 // Keep the exported schema stable and internal collection data out of the result.
 const tables = {
   repos: {
     columns:
       "id full_name private fork archived default_branch can_push can_admin description homepage topics pushed_at tracked gone seen_at",
-    date: "seen_at",
+    date: seenDaySql,
     order: "id",
   },
   repo_snapshots: {

@@ -103,8 +103,17 @@ type Row = Record<string, unknown>;
 
 // Check the written calendar date before applying its UTC offset. SQLite's
 // date() alone can silently turn a non-leap February 29 into March 1.
-export const runDaySql = `CASE WHEN substr(created_at, 1, 10) = date(substr(created_at, 1, 10), '+0 days')
-  THEN date(created_at) END`;
+function calendarDaySql(column: "created_at" | "seen_at") {
+  const day = `substr(${column}, 1, 10)`;
+  // SQLite accepts hour 24 even after extra spaces or repeated T separators.
+  // Require a bare day or a 00–23 hour in the timestamp's hour position.
+  return `CASE WHEN ${day} = date(${day}, '+0 days')
+    AND (length(${column}) = 10 OR substr(${column}, 12, 2) BETWEEN '00' AND '23')
+    THEN date(${column}) END`;
+}
+
+export const runDaySql = calendarDaySql("created_at");
+export const seenDaySql = calendarDaySql("seen_at");
 
 export class Store implements HttpCache {
   readonly #db: DatabaseSync;

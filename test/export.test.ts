@@ -59,7 +59,7 @@ function seed(created: Record<number, string> = {}) {
     store.putViews(3, [{ day, count: 7, uniques: 3 }]);
     store.putReferrers(1, day, [{ referrer: " =SUM(A1)", count: 2, uniques: 1 }]);
     store.putPaths(1, day, [{ path: "/a", title: 'a, "b"\nc', count: 1, uniques: 1 }]);
-    for (const id of [3, 1, 2]) {
+    for (const id of new Set([3, 1, 2, ...Object.keys(created).map(Number)])) {
       store.putRun({
         id,
         repoId: 1,
@@ -240,6 +240,46 @@ test("CSV protects spreadsheet cells and quotes embedded newlines while JSON kee
   assert.ok((await cli("traffic_paths")).out.endsWith('1,2024-02-29,/a,"a, ""b""\nc",1,1'));
 });
 
+test("repository exports filter discovery by UTC day and keep the original timestamps", async () => {
+  const timestamps = [
+    "2024-02-29T00:30:00+01:00",
+    "2024-02-28T23:30:00-01:00",
+    day,
+    "2024-04-31T12:00:00Z",
+    "bad",
+    "2024-03-01T04:30:00.500Z",
+    "2024-02-29T24:15:00Z",
+    "2024-02-29T24:00:00+01:00",
+    "2024-02-29T 24:15:00Z",
+    "2024-02-29TT24:00:00+01:00",
+  ];
+  const store = new Store(db);
+  try {
+    for (const [index, stamp] of timestamps.entries()) {
+      store.upsertRepo({ ...repo, id: index + 1, fullName: `me/test-${index}` }, stamp);
+    }
+  } finally {
+    store.close();
+  }
+
+  async function discoveryTimes(...args: string[]) {
+    const result = await cli("repos", "--json", ...args);
+    assert.equal(result.code, 0, result.err);
+    return (JSON.parse(result.out) as { seen_at: string }[]).map((row) => row.seen_at);
+  }
+  assert.deepEqual(await discoveryTimes("--since", day), [timestamps[1], day, timestamps[5]]);
+  assert.deepEqual(await discoveryTimes(), timestamps);
+  const csv = await cli("repos", "--since", day, "--csv");
+  assert.equal(csv.code, 0, csv.err);
+  assert.deepEqual(
+    csv.out
+      .split("\n")
+      .slice(1)
+      .map((row) => row.split(",")[0]),
+    ["2", "3", "6"],
+  );
+});
+
 test("workflow exports filter and order by UTC instant while retaining the original timestamps", async () => {
   seed({
     1: "2024-02-29T00:30:00+01:00",
@@ -258,6 +298,32 @@ test("workflow exports filter and order by UTC instant while retaining the origi
     all.map((row) => row.id),
     [1, 3, 2],
   );
+});
+
+test("hour 24 is excluded from workflow date filters and ranges but preserved in raw exports", async () => {
+  seed({
+    1: "2024-03-01T24:15:00Z",
+    2: "2024-03-01T24:00:00+01:00",
+    3: "2024-02-28T23:59:59.999-01:00",
+    4: "2024-03-01T 24:15:00Z",
+    5: "2024-03-01TT24:00:00+01:00",
+  });
+  const store = new Store(db);
+  try {
+    const counts = store.counts();
+    assert.equal(counts.runs, 5);
+    assert.equal(counts.firstRunDay, day);
+    assert.equal(counts.lastRunDay, day);
+  } finally {
+    store.close();
+  }
+  const dated = await cli("workflow_runs", "--json", "--since", day);
+  assert.deepEqual(
+    (JSON.parse(dated.out) as { id: number }[]).map((row) => row.id),
+    [3],
+  );
+  const raw = await cli("workflow_runs", "--json");
+  assert.equal((JSON.parse(raw.out) as unknown[]).length, 5);
 });
 
 test("the workflow date range for status uses UTC days across month boundaries", () => {

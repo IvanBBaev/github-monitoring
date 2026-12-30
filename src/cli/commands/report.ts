@@ -159,9 +159,10 @@ function writeTable(io: Io, report: Report, now: Date) {
   }
 }
 
+const sparklineLegend = " (each row scaled separately, · means zero, blank means no data)";
+
 function writeActivity(io: Io, groups: Group[], utf8: boolean) {
-  const legend = utf8 ? " (each row scaled separately, · means zero, blank means no data)" : "";
-  io.out("Completed runs by event" + legend);
+  io.out("Completed runs by event" + (utf8 ? sparklineLegend : ""));
   io.out("Group\tEvent\tRuns" + (utf8 ? "\tActivity trend" : ""));
   for (const group of groups) {
     for (const [event, count] of Object.entries(group.totals.activity)) {
@@ -169,7 +170,7 @@ function writeActivity(io: Io, groups: Group[], utf8: boolean) {
       const columns = [plain(group.label), event, String(count)];
       if (utf8) {
         const values = group.buckets.map(({ stats }) => stats?.activity[event] ?? null);
-        columns.push(sparkline(values, "·"));
+        columns.push(sparkline(values));
       }
       io.out(columns.join("\t"));
     }
@@ -237,12 +238,12 @@ function writeCsv(io: Io, report: Report) {
   for (const red of report.red) row({ kind: "red", ...red });
 }
 
-function sparkline(values: (number | null)[], zero = "▁"): string {
+function sparkline(values: (number | null)[]): string {
   const peak = values.reduce<number>((max, value) => Math.max(max, value ?? 0), 1);
   return values
     .map((value) => {
       if (value === null) return " ";
-      return value === 0 ? zero : "▁▂▃▄▅▆▇█"[Math.round((7 * value) / peak)];
+      return value === 0 ? "·" : "▁▂▃▄▅▆▇█"[Math.round((7 * value) / peak)];
     })
     .join("");
 }
@@ -260,6 +261,7 @@ function writeTraffic(io: Io, report: Traffic) {
     for (const point of report.buckets)
       io.out(`${point.start}\t${point.views ?? "-"}\t${point.clones ?? "-"}`);
     if (/utf-?8/i.test(io.env.LC_ALL || io.env.LC_CTYPE || io.env.LANG || "")) {
+      io.out("Traffic trends" + sparklineLegend);
       io.out(`Views  ${sparkline(report.buckets.map((point) => point.views))}`);
       io.out(`Clones ${sparkline(report.buckets.map((point) => point.clones))}`);
     }

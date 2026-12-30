@@ -179,7 +179,7 @@ test("text states collection limits, shows sparklines and strips terminal contro
   assert.equal(result.code, 0);
   assert.match(result.out, /Today is partial/);
   assert.match(result.out, /Total views: 7\tTotal clones: 4/);
-  assert.match(result.out, /Views {2}[ ▁-█]*█/);
+  assert.match(result.out, /Views {2}[ ·▁-█]*█/);
   assert.match(result.out, /daily per repository and cannot be summed/);
   assert.match(result.out, /Top 10 .*rolling 14-day totals/);
   assert.ok(result.out.includes(`Latest snapshot: me/App ${day(1)}`));
@@ -187,6 +187,27 @@ test("text states collection limits, shows sparklines and strips terminal contro
   const weekly = await cli("--range=90d");
   assert.match(weekly.out, /week, UTC/);
   assert.doesNotMatch(weekly.out, /Day\tRepository\tUnique visitors/);
+});
+
+test("traffic trends distinguish missing buckets, measured zeros and small positive counts", async () => {
+  const store = new Store(db);
+  try {
+    store.upsertRepo(repo, "current");
+    store.fillTrafficGaps(1, [day(4)]);
+    const counts = [
+      { day: day(3), count: 1, uniques: 1 },
+      { day: day(1), count: 100, uniques: 5 },
+    ];
+    store.putViews(1, counts);
+    store.putClones(1, counts);
+  } finally {
+    store.close();
+  }
+  const result = await cli();
+  assert.equal(result.code, 0);
+  assert.match(result.out, /Traffic trends .*· means zero, blank means no data/);
+  assert.match(result.out, /^Views +·▁ █/m);
+  assert.match(result.out, /^Clones +·▁ █/m);
 });
 
 test("an empty store reports missing history without inventing traffic", async () => {

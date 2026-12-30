@@ -503,7 +503,13 @@ export class Store implements HttpCache {
   counts(): StoreCounts {
     const one = (sql: string): Row => this.#db.prepare(sql).get() as Row;
     const repos = one("SELECT COUNT(*) AS n, COALESCE(SUM(tracked), 0) AS tracked FROM repos WHERE gone = 0");
-    const traffic = one("SELECT COUNT(*) AS n, MIN(day) AS first, MAX(day) AS last FROM traffic_daily");
+    // Keep the raw row count, but never report malformed stored dates as coverage.
+    const traffic = one(
+      `SELECT COUNT(*) AS n, MIN(valid_day) AS first, MAX(valid_day) AS last FROM (
+         SELECT CASE WHEN length(day) = 10 AND day = date(day, '+0 days') THEN day END AS valid_day
+         FROM traffic_daily
+       )`,
+    );
     const runs = one(
       `SELECT COUNT(*) AS n, MIN(date(created_at)) AS first, MAX(date(created_at)) AS last
        FROM workflow_runs`,

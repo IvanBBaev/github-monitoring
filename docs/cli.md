@@ -68,7 +68,8 @@ Without a token: exit 1 with
 
 No network. Shows the store path, the account, repositories tracked of total, row counts and
 date range per area, the last collection (time, outcome, requests, problems) and the rate
-limit seen then.
+limit seen then. The traffic count includes all stored rows. Only valid calendar days
+contribute to the displayed range. If no day is valid, the range is omitted.
 
 ```
 Store: /Users/me/.github-monitoring/data.db

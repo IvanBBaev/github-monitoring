@@ -109,3 +109,25 @@ test("cached responses survive the round trip and are pruned once unused", () =>
   assert.equal(store.pruneCache("2999-01-01"), 1);
   assert.equal(store.getCached("u"), undefined);
 });
+
+test("status keeps raw row counts but ignores impossible traffic dates at both ends", () => {
+  const store = new Store(":memory:");
+  try {
+    const put = (day: string) => store.putViews(1, [{ day, count: 3, uniques: 1 }]);
+    put("2023-02-29");
+    put("not-a-day");
+    const invalid = store.counts();
+    assert.equal(invalid.trafficDays, 2);
+    assert.equal(invalid.firstTrafficDay, null);
+    assert.equal(invalid.lastTrafficDay, null);
+    put("2024-02-29");
+    put("2024-03-01");
+    put("2024-03-02T00:00:00Z");
+    const mixed = store.counts();
+    assert.equal(mixed.trafficDays, 5);
+    assert.equal(mixed.firstTrafficDay, "2024-02-29");
+    assert.equal(mixed.lastTrafficDay, "2024-03-01");
+  } finally {
+    store.close();
+  }
+});

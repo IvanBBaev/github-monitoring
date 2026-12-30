@@ -49,7 +49,9 @@ run name for removed workflows. A failed refresh leaves the previous list in pla
 UTC month. Repeat `--repo owner/name` to restrict the list. Use `--since YYYY-MM` to stop
 after an inclusive month. Otherwise it walks back to repository creation. Each completed
 month is saved with its checkpoint. Run the same command after an interruption to resume.
-Keep running `collect` for newer activity.
+Keep running `collect` for newer activity. Include `--budget 50` to spend at most 50 requests
+on this invocation, including the account and repository list. The budget must allow a whole
+month to finish for its checkpoint to advance.
 
 ### Repository overview
 

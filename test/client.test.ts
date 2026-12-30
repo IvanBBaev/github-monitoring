@@ -222,6 +222,36 @@ test("the token is never sent to another server, even when a response links ther
   assert.equal(sent.length, 1);
 });
 
+test("the client rejects invalid budgets before the first request", () => {
+  for (const requestBudget of [-1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => client({ requestBudget }), RangeError);
+  }
+});
+
+test("a zero budget blocks even the first request", async () => {
+  const api = client({ requestBudget: 0 });
+  await assert.rejects(api.get("/user"), /Request budget reached/);
+  assert.equal(api.requests, 0);
+  assert.equal(github.log.length, 0);
+});
+
+test("a rejected fetch counts once against both the request total and the budget", async () => {
+  let attempts = 0;
+  const api = client({
+    requestBudget: 1,
+    fetch: () => {
+      attempts++;
+      return Promise.reject(new Error("Transport failed"));
+    },
+  });
+  await assert.rejects(api.get("/user"), /Transport failed/);
+  assert.equal(api.requests, 1);
+  await assert.rejects(api.get("/user"), /Request budget reached/);
+  assert.equal(attempts, 1);
+  assert.equal(api.requests, 1);
+  assert.equal(api.notModified, 0);
+});
+
 test("an aborted client sends nothing", async () => {
   await assert.rejects(client({ signal: AbortSignal.abort() }).get("/user"), { name: "AbortError" });
   assert.equal(github.log.length, 0);

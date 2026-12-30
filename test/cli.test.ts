@@ -161,10 +161,60 @@ test("invalid backfill arguments are rejected before any requests", async () => 
     ["runs", "--since", "2025-01", "--since", "2025-02"],
     ["runs", "--repo", "app"],
     ["runs", "--areas", "traffic"],
+    ["runs", "--budget", "0"],
+    ["runs", "--budget", "1.5"],
+    ["runs", "--budget", "9007199254740992"],
+    ["runs", "--budget", "3", "--budget", "5"],
   ]) {
     assert.equal((await cli(["backfill", ...args])).code, 2);
   }
   assert.equal(github.log.length, 0);
+});
+
+test("backfill budgets count account and repository pages before history", async () => {
+  github.log = [];
+  const result = await cli(["backfill", "runs", "--budget", "1", "--json"]);
+  assert.equal(result.code, 0);
+  const body = JSON.parse(result.out) as { budgetReached: boolean; rateLimited: boolean; requests: number };
+  assert.equal(body.budgetReached, true);
+  assert.equal(body.rateLimited, false);
+  assert.equal(body.requests, 1);
+  assert.match(result.err, /Request budget reached/);
+  assert.deepEqual(github.log, ["GET /user"]);
+});
+
+test("budget interruption restarts the entire month, counting cached responses too", async () => {
+  const month = new Date().toISOString().slice(0, 7);
+  const repo = github.repos[0]!;
+  repo.created_at = `${month}-01T00:00:00Z`;
+  repo.runs = Array.from({ length: 101 }, (_, i) => ({ id: i + 1, created_at: repo.created_at! }));
+  const args = ["backfill", "runs", "--repo", repo.full_name, "--since", month, "--json", "--budget"];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    github.log = [];
+    const result = await cli([...args, "3"]);
+    assert.equal(result.code, 0, result.err);
+    assert.equal((JSON.parse(result.out) as { budgetReached: boolean }).budgetReached, true);
+    assert.equal(github.log.length, 3);
+    const store = new Store(db);
+    assert.equal(store.getMeta("backfill.runs.1"), undefined);
+    assert.equal(store.counts().runs, 0);
+    store.close();
+  }
+  const result = await cli([...args, "4"]);
+  assert.equal(result.code, 0, result.err);
+  assert.equal((JSON.parse(result.out) as { budgetReached: boolean }).budgetReached, false);
+  const store = new Store(db);
+  assert.equal(store.getMeta("backfill.runs.1"), month);
+  assert.equal(store.counts().runs, 101);
+  store.close();
+});
+
+test("backfill never spends the client's reserve to meet a larger budget", async () => {
+  github.remaining = 101;
+  const result = await cli(["backfill", "runs", "--budget", "10"]);
+  assert.equal(result.code, 3);
+  assert.match(result.err, /Run backfill runs again/);
+  assert.doesNotMatch(result.err, /Request budget reached/);
 });
 
 test("repos auto off leaves new repositories alone", async () => {

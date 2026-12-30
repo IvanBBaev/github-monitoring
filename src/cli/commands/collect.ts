@@ -12,17 +12,24 @@ export interface CollectArgs {
   repos: string[] | undefined;
   quiet: boolean;
   json: boolean;
-  backfill?: { since?: string };
+  backfill?: { since?: string; budget?: number };
 }
 
 export function parseBackfill(
   args: string[],
-  options: { since?: string[]; repo?: string[]; json?: boolean },
+  options: { since?: string[]; budget?: string[]; repo?: string[]; json?: boolean },
 ): CollectArgs {
   if (args.length !== 1 || args[0] !== "runs") throw new UsageError("Use: backfill runs.");
   const since = options.since?.[0];
   if (options.since && (options.since.length !== 1 || !since || !validMonth(since))) {
     throw new UsageError("Use --since once with a UTC month in YYYY-MM format.");
+  }
+  const raw = options.budget?.[0] ?? "";
+  if (
+    options.budget &&
+    (options.budget.length !== 1 || !/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(Number(raw)))
+  ) {
+    throw new UsageError("Use --budget once with a positive whole number of requests.");
   }
   const names = repoNames(options.repo);
   return {
@@ -30,7 +37,7 @@ export function parseBackfill(
     repos: names.size ? [...names] : undefined,
     quiet: false,
     json: options.json ?? false,
-    backfill: { since },
+    backfill: { since, budget: options.budget ? Number(raw) : undefined },
   };
 }
 
@@ -45,6 +52,7 @@ export async function collectCommand(store: Store, io: Io, args: CollectArgs): P
 
   const client = new GitHubClient({
     token,
+    requestBudget: args.backfill?.budget,
     cache: store,
     userAgent: `github-monitoring/${version()}`,
     ...(baseUrl ? { baseUrl } : {}),
@@ -57,7 +65,7 @@ export async function collectCommand(store: Store, io: Io, args: CollectArgs): P
     ...(io.signal ? { signal: io.signal } : {}),
     backfill: args.backfill
       ? {
-          ...args.backfill,
+          since: args.backfill.since,
           onMonth: ({ repo, month, runs }) => io.err(`${repo} — ${month}: ${runs} runs`),
         }
       : undefined,
@@ -79,6 +87,9 @@ export async function collectCommand(store: Store, io: Io, args: CollectArgs): P
   }
   for (const error of result.errors) io.err(`${error.repo} — ${error.area}: ${error.message}`);
 
+  if (result.budgetReached) {
+    io.err("Request budget reached. Resume with backfill runs. Incomplete months will restart.");
+  }
   if (result.skipped) {
     io.err("Another process is collecting into this store. Nothing was done.");
     return EXIT.locked;

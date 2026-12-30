@@ -22,6 +22,7 @@ Commands:
   backfill runs               Resume workflow history one UTC month at a time
     --repo <owner/name>         Only this tracked repository; can be repeated
     --since <YYYY-MM>           Oldest month to include (default: repository creation)
+    --budget <requests>         Stop after this many requests, including account and repo checks
   status                      Show what is stored and how the last collection went
   doctor                      Check Node and the local store schema offline, without migration
   report overview             Show CI, last push, open issues and PRs, stars and views per repository
@@ -62,7 +63,7 @@ Exit codes: 0 success, 1 finished with problems, 2 wrong usage, 3 rate limit ran
 /** Options that belong to one command. Given to another command they are a usage error. */
 const COMMAND_OPTIONS: Record<string, string[]> = {
   collect: ["areas", "repo", "quiet"],
-  backfill: ["repo", "since"],
+  backfill: ["repo", "since", "budget"],
   doctor: [],
   export: ["repo", "format", "since", "csv"],
   report: ["range", "by", "repo", "csv", "no-fail"],
@@ -95,6 +96,7 @@ async function run(argv: string[], io: Io): Promise<number> {
       repo: { type: "string", multiple: true },
       format: { type: "string", multiple: true },
       since: { type: "string", multiple: true },
+      budget: { type: "string", multiple: true },
       range: { type: "string", multiple: true },
       by: { type: "string", multiple: true },
       csv: { type: "boolean" },

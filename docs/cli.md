@@ -102,9 +102,15 @@ that apply, `public` or `private` always first.
 github-monitoring backfill runs [--repo <owner/name>]... [--since <YYYY-MM>] [--budget <requests>]
 ```
 
-Fetches workflow-run history month by month, resumable. `--budget` stops after that many
-requests (default: stop at the client's reserve). Prints progress per repository and month
-to standard error.
+Fetches workflow-run history month by month. The first run starts today in UTC. Each
+successful month advances that repository's checkpoint. `--since` is inclusive. Use
+`collect` for newer activity. Progress goes to standard error per repository and month.
+
+`--budget` counts all requests in this invocation, including account checks, repository
+pages and conditional requests. The client's reserve still applies. A budget stop is
+normal completion (exit 0 unless other problems occurred), reported on standard error
+and as `budgetReached: true` in JSON. The next invocation starts any incomplete month
+again. Increase the budget if the same month keeps stopping partway through.
 
 ### `report` (M2)
 

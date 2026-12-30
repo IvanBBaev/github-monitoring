@@ -1,4 +1,4 @@
-import { RateLimitError, type GitHubClient } from "../github/client.js";
+import { RateLimitError, RequestBudgetError, type GitHubClient } from "../github/client.js";
 import { CollectionLock } from "../store/lock.js";
 import type { CollectionError, Store } from "../store/store.js";
 import { checkAccount } from "./account.js";
@@ -45,6 +45,7 @@ export interface CollectResult {
   requests: number;
   notModified: number;
   rateLimited: boolean;
+  budgetReached?: boolean;
   aborted: boolean;
   /** Set when nothing was done because another process is collecting. */
   skipped: "locked" | undefined;
@@ -70,6 +71,7 @@ export async function collect(
     requests: 0,
     notModified: 0,
     rateLimited: false,
+    ...(options.backfill ? { budgetReached: false } : {}),
     aborted: false,
     skipped: undefined,
     errors: [],
@@ -97,7 +99,7 @@ export async function collect(
     : ["repos", ...(options.areas ?? AREAS).filter((area) => area !== "repos")];
   const before = { requests: client.requests, notModified: client.notModified };
 
-  const stopped = (): boolean => result.rateLimited || result.aborted;
+  const stopped = (): boolean => result.rateLimited || result.aborted || result.budgetReached === true;
   /** Runs one unit of work. Returns whether it succeeded. */
   const attempt = async (repo: string, area: string, work: () => Promise<void>): Promise<boolean> => {
     if (options.signal?.aborted) result.aborted = true;
@@ -112,6 +114,10 @@ export async function collect(
     } catch (error) {
       if (options.signal?.aborted) {
         result.aborted = true;
+        return false;
+      }
+      if (error instanceof RequestBudgetError) {
+        result.budgetReached = true;
         return false;
       }
       if (error instanceof RateLimitError) result.rateLimited = true;

@@ -24,6 +24,8 @@ export interface ClientOptions {
   cache?: HttpCache;
   /** Requests are refused once this few remain, so other tools sharing the token keep working. */
   reserve?: number;
+  /** Optional per-invocation request count. Zero prevents all requests. */
+  requestBudget?: number;
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -47,6 +49,8 @@ export interface PageOptions extends GetOptions {
 }
 
 export type WriteMethod = "POST" | "PATCH" | "PUT" | "DELETE";
+
+export class RequestBudgetError extends Error {}
 
 export class GitHubError extends Error {
   constructor(
@@ -86,7 +90,7 @@ const API_VERSION = "2022-11-28";
 const MAX_202_ATTEMPTS = 5;
 
 export class GitHubClient {
-  /** Requests sent, including the ones answered with 304. */
+  /** Requests handed to fetch, including transport failures and 304 responses. */
   requests = 0;
   /** Requests answered with 304 and served from the cache. */
   notModified = 0;
@@ -96,6 +100,7 @@ export class GitHubClient {
   readonly #baseUrl: string;
   readonly #cache: HttpCache | undefined;
   readonly #reserve: number;
+  #remainingBudget: number | undefined;
   readonly #fetch: typeof fetch;
   readonly #sleep: (ms: number) => Promise<void>;
   readonly #now: () => number;
@@ -108,6 +113,11 @@ export class GitHubClient {
     this.#baseUrl = (options.baseUrl ?? "https://api.github.com").replace(/\/+$/, "");
     this.#cache = options.cache;
     this.#reserve = options.reserve ?? 100;
+    const budget = options.requestBudget;
+    if (budget !== undefined && (!Number.isSafeInteger(budget) || budget < 0)) {
+      throw new RangeError("Request budget must be a non-negative safe integer.");
+    }
+    this.#remainingBudget = budget;
     this.#fetch = options.fetch ?? fetch;
     this.#sleep = options.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.#now = options.now ?? Date.now;
@@ -177,6 +187,7 @@ export class GitHubClient {
   async #request(method: string, url: string, accept?: string, body?: unknown): Promise<RawResponse> {
     this.#signal?.throwIfAborted();
     this.#assertOwnOrigin(url);
+    if (this.#remainingBudget === 0) throw new RequestBudgetError("Request budget reached.");
     const limit = this.rateLimit;
     if (limit && limit.remaining <= this.#reserve && this.#now() < limit.resetAt.getTime()) {
       throw new RateLimitError(
@@ -204,8 +215,9 @@ export class GitHubClient {
       init.body = JSON.stringify(body);
     }
 
-    const response = await this.#fetch(url, init);
+    if (this.#remainingBudget !== undefined) this.#remainingBudget--;
     this.requests++;
+    const response = await this.#fetch(url, init);
     this.#readRateLimit(response.headers);
 
     if (response.status === 304 && cached) {

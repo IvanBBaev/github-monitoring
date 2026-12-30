@@ -7,6 +7,7 @@ import { parseReport, reportCommand } from "../src/cli/commands/report.js";
 import { main } from "../src/cli/main.js";
 import { ciReport } from "../src/core/metrics/ci.js";
 import { overviewReport, overviewStart } from "../src/core/metrics/overview.js";
+import { trafficReport } from "../src/core/metrics/traffic.js";
 import { overviewRows } from "../src/core/store/overview.js";
 import { Store, type RepoInput, type RunInput } from "../src/core/store/store.js";
 
@@ -330,6 +331,53 @@ test("overview counts each day's views once across workflows and uses the previo
     assert.equal(all.from, null);
     assert.equal(all.repositories[0]?.starChange, 6);
     assert.equal(all.repositories[0]?.views, 108);
+  } finally {
+    store.close();
+  }
+});
+
+test("overview ignores impossible stored days for views and both star snapshots", () => {
+  seed();
+  const store = new Store(db);
+  try {
+    const now = new Date("2024-03-01T04:30:00Z");
+    const repos = store.listRepos().filter((row) => row.id === 1);
+    for (const [day, stars] of [
+      ["2023-02-29", 90],
+      ["2024-02-28", 10],
+      ["2024-02-29", 12],
+      ["2024-02-30", 99],
+    ] as const) {
+      store.putSnapshot(1, day, { stars, openIssues: 1, forks: 0, sizeKb: 10 });
+      store.putViews(1, [{ day, count: stars, uniques: 1 }]);
+    }
+
+    const rows = overviewRows(store, [1], null, now);
+    const overview = overviewReport(rows, repos, "all", now).repositories[0]!;
+    const traffic = trafficReport(store.trafficRows([1], "", "2024-03-01"), repos, "all", now);
+    assert.equal(overview.snapshotDay, "2024-02-29");
+    assert.equal(overview.stars, 12);
+    assert.equal(overview.starChange, 2);
+    assert.equal(overview.views, 22);
+    assert.equal(overview.views, traffic.totals.views);
+  } finally {
+    store.close();
+  }
+});
+
+test("overview leaves gaps when a selected period contains only invalid days", () => {
+  seed();
+  const store = new Store(db);
+  try {
+    const now = new Date("2025-03-01T04:30:00Z");
+    const repos = store.listRepos().filter((row) => row.id === 1);
+    store.putSnapshot(1, "2025-02-29", { stars: 0, openIssues: 1, forks: 0, sizeKb: 10 });
+    store.putViews(1, [{ day: "2025-02-29", count: 0, uniques: 0 }]);
+    const rows = overviewRows(store, [1], overviewStart("14d", now), now);
+    const overview = overviewReport(rows, repos, "14d", now).repositories[0]!;
+    assert.equal(overview.snapshotDay, null);
+    assert.equal(overview.stars, null);
+    assert.equal(overview.views, null);
   } finally {
     store.close();
   }

@@ -32,12 +32,16 @@ export function overviewRows(store: Store, ids: number[], from: string | null, n
          MAX(CASE WHEN finished = 1 AND status = 'completed' THEN conclusion END) AS lastConclusion
        FROM runs WHERE newest = 1 OR finished = 1 GROUP BY repo_id, workflow_id
      ), snapshots AS (
+       -- Like the traffic report, ignore invalid stored days before aggregation.
+       -- Adding zero days makes SQLite normalize calendar overflow before comparison.
        SELECT repo_id, MAX(day) AS latest,
          CASE WHEN ? IS NULL THEN MIN(day) ELSE MAX(CASE WHEN day = date(?, '-1 day') THEN day END) END AS baseline
-       FROM repo_snapshots WHERE repo_id IN (SELECT id FROM selected) AND day <= ? GROUP BY repo_id
+       FROM repo_snapshots WHERE repo_id IN (SELECT id FROM selected) AND day <= ?
+         AND length(day) = 10 AND day = date(day, '+0 days') GROUP BY repo_id
      ), traffic AS (
        SELECT repo_id, SUM(views) AS views FROM traffic_daily
-       WHERE repo_id IN (SELECT id FROM selected) AND day BETWEEN ? AND ? GROUP BY repo_id
+       WHERE repo_id IN (SELECT id FROM selected) AND day BETWEEN ? AND ?
+         AND length(day) = 10 AND day = date(day, '+0 days') GROUP BY repo_id
      )
      SELECT s.id AS repoId, w.workflow_id AS workflowId, w.latestStatus, w.lastConclusion,
        current.day AS snapshotDay, current.stars, baseline.stars AS previousStars,

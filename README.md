@@ -65,7 +65,9 @@ Only `report ci` changes the exit code for failing builds.
 the latest snapshot with the snapshot from the UTC day immediately before the range.
 Without that baseline the change is unknown.
 With `--range all`, it compares the first and last snapshots. Missing observations
-stay blank in CSV and null in JSON. A running workflow does not clear an earlier failure
+stay blank in CSV and null in JSON. The overview skips stored snapshots and view counts
+with invalid calendar dates, just as the traffic report skips invalid days.
+A running workflow does not clear an earlier failure
 until a newer run finishes.
 
 ### CI reports

@@ -16,12 +16,15 @@ function runTime(value: string): number {
   return utcDay(value) === undefined ? NaN : Date.parse(value);
 }
 
-function durations(rows: Point[]) {
+function durations(rows: Point[], cutoff: number) {
   const ms: number[] = [];
-  for (const { run } of rows) {
+  for (const { run, timestamp } of rows) {
     if (!run.runStartedAt) continue;
-    const elapsed = runTime(run.updatedAt) - runTime(run.runStartedAt);
-    if (Number.isFinite(elapsed) && elapsed >= 0) ms.push(elapsed);
+    const start = runTime(run.runStartedAt);
+    const end = runTime(run.updatedAt);
+    // A retry can start long after creation, but the whole interval must
+    // fit between the creation instant and the report clock.
+    if (timestamp <= start && start <= end && end <= cutoff) ms.push(end - start);
   }
   if (ms.length < 10) return null;
   ms.sort((a, b) => a - b);
@@ -35,7 +38,7 @@ function durations(rows: Point[]) {
   return { p25: quantile(0.25), median: quantile(0.5), p75: quantile(0.75), p95: quantile(0.95) };
 }
 
-function summarize(rows: Point[]) {
+function summarize(rows: Point[], cutoff: number) {
   let success = 0,
     failure = 0,
     cancelled = 0,
@@ -66,7 +69,7 @@ function summarize(rows: Point[]) {
     flaky,
     successRate: success + failure ? success / (success + failure) : null,
     flakyRate: completed ? flaky / completed : null,
-    durationMs: durations(rows),
+    durationMs: durations(rows, cutoff),
     activity,
   };
 }
@@ -159,9 +162,10 @@ export function ciReport(
       const buckets: { start: string; stats: Stats | null }[] = [];
       for (let t = startOf(from, bucket); t <= today; t = next(t, bucket)) {
         const slot = slots.get(t);
-        buckets.push({ start: new Date(t).toISOString().slice(0, 10), stats: slot ? summarize(slot) : null });
+        const stats = slot ? summarize(slot, cutoff) : null;
+        buckets.push({ start: new Date(t).toISOString().slice(0, 10), stats });
       }
-      return { label, totals: summarize(rows), buckets };
+      return { label, totals: summarize(rows, cutoff), buckets };
     })
     .sort((a, b) => {
       if (by === "workflow") {

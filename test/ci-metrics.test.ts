@@ -187,3 +187,30 @@ test("impossible interval dates leave the completed count intact but cannot unlo
   assert.equal(totals.completed, 11);
   assert.equal(totals.durationMs, null);
 });
+
+test("duration samples fit between creation and the report clock, including offset retries", () => {
+  const rows = Array.from({ length: 9 }, (_, i) => run(i));
+  rows.push(
+    run(10, { runStartedAt: "2026-12-29T11:59:59+02:00", conclusion: "failure" }),
+    run(11, { updatedAt: "2026-12-30T07:00:00.001-05:00" }),
+  );
+  const report = () => ciReport(rows, [repo], "30d", "workflow", now).groups[0]!;
+  const before = report();
+  assert.equal(before.totals.completed, 11);
+  assert.equal(before.totals.failure, 1);
+  assert.equal(before.totals.durationMs, null);
+  assert.equal(before.buckets.at(-2)?.stats?.durationMs, null);
+
+  rows.push(
+    run(12, {
+      runAttempt: 2,
+      runStartedAt: "2026-12-30T13:59:50+02:00",
+      updatedAt: "2026-12-30T07:00:00-05:00",
+    }),
+  );
+  const after = report();
+  const expected = { p25: 10000, median: 10000, p75: 10000, p95: 10000 };
+  assert.deepEqual(after.totals.durationMs, expected);
+  assert.deepEqual(after.buckets.at(-2)?.stats?.durationMs, expected);
+  assert.equal(after.totals.flaky, 1);
+});

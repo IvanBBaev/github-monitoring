@@ -146,6 +146,8 @@ The last column of the overview table, `Red workflows`, counts default-branch wo
 whose last completed run failed. A queued retry leaves this count unchanged until it finishes.
 CI and overview ignore runs with impossible creation dates, such as 29 February in a
 non-leap year. Invalid start or update dates exclude a run from duration statistics only.
+Duration percentiles require ten intervals that start at or after run creation and
+end at or before the report time. A later retry stays in the run's creation bucket.
 
 The CI table shows the number of completed runs for each event seen in a group.
 UTF-8 terminals also show an activity trend for each event, scaled to its own peak.

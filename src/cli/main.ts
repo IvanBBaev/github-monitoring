@@ -24,6 +24,10 @@ Commands:
     --repo <owner/name>         Select a repository by name; can be repeated
     --csv                       Print a table instead of text or JSON
     --no-fail                   Do not exit 1 for red default-branch workflows
+  report traffic              Show stored views, clones, referrers and pages
+    --range <range>             14d (default), 30d, 90d, 1y or all
+    --repo <owner/name>         Select a repository by name; can be repeated
+    --csv                       Print a table instead of text or JSON
   repos                       List repositories and whether each one is tracked
   repos track <name>...       Track repositories (owner/name), or --all
   repos untrack <name>...     Stop tracking repositories, or --all

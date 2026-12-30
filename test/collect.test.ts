@@ -82,6 +82,17 @@ test("traffic is not requested for a repository without push access", async () =
   assert.equal(github.requestsTo("/repos/me/app/traffic"), 4);
 });
 
+test("successful traffic collection records the snapshot day even with no ranked rows", async () => {
+  github.repos[0]!.referrers = [];
+  github.repos[0]!.paths = [];
+  const result = await run();
+  assert.deepEqual(result.errors, []);
+  const rows = store.trafficRows([1, 2], "", "2026-12-30");
+  assert.deepEqual(rows.collections, [{ repoId: 1, day: "2026-12-30" }]);
+  assert.deepEqual(rows.referrers, []);
+  assert.deepEqual(rows.paths, []);
+});
+
 test("a second collection on the same day adds no rows and is answered from the cache", async () => {
   await run();
   const before = store.counts();
@@ -188,6 +199,7 @@ test("running out of rate limit stops the collection and says so", async () => {
   assert.equal(result.errors.length, 1);
   assert.equal(github.requestsTo("/repos/org/shared"), 0, "nothing was asked after the limit hit");
   assert.equal(store.counts().trafficDays, 0, "a half-read traffic set is not stored");
+  assert.deepEqual(store.trafficRows([1], "", "2026-12-30").collections, []);
   assert.equal(store.lastCollection()?.rateLimited, true);
 });
 

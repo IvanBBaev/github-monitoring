@@ -8,7 +8,7 @@ and daily star and fork counts, into a SQLite file on your machine.
 
 Not affiliated with GitHub.
 
-**Status: early.** The collector and offline CI report use simulated GitHub data in tests.
+**Status: early.** The collector and offline CI and traffic reports use simulated GitHub data in tests.
 Real accounts still need verification. Further reports, charts and the VS Code extension are
 planned in [docs/](docs/README.md). Nothing is published to npm or the Marketplace.
 
@@ -26,6 +26,7 @@ node dist/cli.js collect       # fetch everything into ~/.github-monitoring/data
 node dist/cli.js status        # what is stored, how the last collection went
 node dist/cli.js repos         # which repositories are tracked
 node dist/cli.js report ci     # stored results for the last 30 days, grouped by workflow
+node dist/cli.js report traffic  # stored views and clones for the last 14 days
 node dist/cli.js repos untrack owner/name
 ```
 
@@ -49,6 +50,24 @@ are fractions between 0 and 1. See [CI metrics](docs/metrics.md#ci) for the defi
 The report exits 1 if a workflow's latest completed run on its default branch failed,
 even if that run predates the selected range. Use `--no-fail` to keep reporting red workflows
 without failing a script for that reason.
+
+### Traffic reports
+
+`report traffic` reads the same local store and accepts the same ranges and repository
+filters as `report ci`. It defaults to 14 days. The current UTC day is partial. Collection
+can recover at most 14 days of earlier history. A blank CSV cell or a JSON `null` for a
+count means the value was unavailable.
+
+```bash
+node dist/cli.js report traffic --repo owner/name --json > traffic.json
+node dist/cli.js report traffic --range 90d --csv > traffic.csv
+```
+
+Views and clones are summed across the selection. Unique visitor and cloner counts appear
+only for individual days and repositories. Referrers and pages show each repository's
+latest top ten in the selected range. Referrer trends keep each rolling 14-day count
+separate because successive snapshots overlap. In CSV, `kind` distinguishes totals,
+buckets, daily uniques, snapshot dates, referrers, pages and referrer trends.
 
 ### Token
 

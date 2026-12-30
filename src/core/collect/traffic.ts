@@ -25,6 +25,7 @@ export async function collectTraffic(
     store.fillTrafficGaps(repo.id, finishedDays(today));
     store.putReferrers(repo.id, today, referrers);
     store.putPaths(repo.id, today, paths);
+    store.recordTrafficDay(repo.id, today);
   });
 }
 

@@ -1,26 +1,11 @@
 import type { RepoRow, RunInput } from "../store/store.js";
+import { next, reportWindow, startOf, type ReportRange } from "./range.js";
 
-export type CiRange = "14d" | "30d" | "90d" | "1y" | "all";
+export type CiRange = ReportRange;
 export type CiGrouping = "workflow" | "repo" | "branch";
-type Bucket = "day" | "week" | "month";
 type Point = { run: RunInput; repo: RepoRow; timestamp: number };
-const DAY = 86_400_000;
 const failures = new Set(["failure", "startup_failure", "timed_out"]);
 const events = new Set(["push", "pull_request", "schedule", "workflow_dispatch"]);
-
-function startOf(timestamp: number, bucket: Bucket): number {
-  const d = new Date(timestamp);
-  if (bucket === "month") d.setUTCDate(1);
-  if (bucket === "week") d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
-  return d.setUTCHours(0, 0, 0, 0);
-}
-
-function next(timestamp: number, bucket: Bucket): number {
-  if (bucket === "day") return timestamp + DAY;
-  if (bucket === "week") return timestamp + 7 * DAY;
-  const d = new Date(timestamp);
-  return d.setUTCMonth(d.getUTCMonth() + 1);
-}
 
 function durations(rows: Point[]) {
   const ms: number[] = [];
@@ -124,7 +109,6 @@ export function ciReport(
 ) {
   const repoById = new Map(repos.map((repo) => [repo.id, repo]));
   const cutoff = now.getTime();
-  const today = startOf(cutoff, "day");
   const points: Point[] = [];
   for (const run of runs) {
     const repo = repoById.get(run.repoId);
@@ -133,12 +117,7 @@ export function ciReport(
     if (Number.isFinite(timestamp) && timestamp <= cutoff) points.push({ run, repo, timestamp });
   }
   points.sort((a, b) => a.timestamp - b.timestamp || a.run.id - b.run.id);
-  const from =
-    range === "all"
-      ? startOf(points[0]?.timestamp ?? today, "day")
-      : today - { "14d": 13, "30d": 29, "90d": 89, "1y": 364 }[range] * DAY;
-  const days = (today - from) / DAY + 1;
-  const bucket: Bucket = days <= 30 ? "day" : days <= 365 ? "week" : "month";
+  const { from, today, bucket } = reportWindow(range, now, points[0]?.timestamp);
   const grouped = new Map<string, Point[]>();
   for (const point of points) {
     if (point.timestamp < from) continue;

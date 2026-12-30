@@ -1,8 +1,11 @@
 import { ciReport, type Stats } from "../../core/metrics/ci.js";
+import { reportWindow } from "../../core/metrics/range.js";
+import { trafficReport } from "../../core/metrics/traffic.js";
 import type { Store } from "../../core/store/store.js";
 import { EXIT, UsageError, type Io } from "../io.js";
 
 type Report = ReturnType<typeof ciReport>;
+type Traffic = ReturnType<typeof trafficReport>;
 type Group = Report["groups"][number];
 
 interface Options {
@@ -16,9 +19,20 @@ interface Options {
 
 /** Validate before opening or creating a store. Only --repo can have multiple values. */
 export function parseReport(args: string[], options: Options) {
-  if (args.length !== 1 || args[0] !== "ci") throw new UsageError("Use: report ci");
+  const kind = args[0];
+  if (args.length !== 1 || (kind !== "ci" && kind !== "traffic"))
+    throw new UsageError("Use: report ci | traffic");
+  if (kind === "traffic" && (options.by || options["no-fail"])) {
+    throw new UsageError("--by and --no-fail apply only to report ci.");
+  }
   if (options.csv && options.json) throw new UsageError("Choose either --csv or --json.");
-  const range = choice("range", options.range, ["30d", "14d", "90d", "1y", "all"]);
+  const range = choice("range", options.range ?? [kind === "traffic" ? "14d" : "30d"], [
+    "30d",
+    "14d",
+    "90d",
+    "1y",
+    "all",
+  ]);
   const by = choice("by", options.by, ["workflow", "repo", "branch"]);
   const names = new Set<string>();
   for (const name of options.repo ?? []) {
@@ -27,7 +41,7 @@ export function parseReport(args: string[], options: Options) {
     }
     names.add(name.toLowerCase());
   }
-  return { range, by, names, csv: options.csv, json: options.json, noFail: options["no-fail"] };
+  return { kind, range, by, names, csv: options.csv, json: options.json, noFail: options["no-fail"] };
 }
 
 function choice<T extends string>(option: string, values: string[] | undefined, choices: [T, ...T[]]): T {
@@ -53,8 +67,18 @@ export function reportCommand(store: Store, io: Io, args: ReturnType<typeof pars
       return EXIT.problems;
     }
   }
-  const runs = store.completedRuns(repos.map((repo) => repo.id));
-  const report = ciReport(runs, repos, range, by, new Date());
+  const ids = repos.map((repo) => repo.id);
+  const now = new Date();
+  if (args.kind === "traffic") {
+    const from = range === "all" ? "" : new Date(reportWindow(range, now).from).toISOString().slice(0, 10);
+    const rows = store.trafficRows(ids, from, now.toISOString().slice(0, 10));
+    const traffic = trafficReport(rows, repos, range, now);
+    if (args.json) io.out(JSON.stringify(traffic, null, 2));
+    else if (args.csv) writeTrafficCsv(io, traffic);
+    else writeTraffic(io, traffic);
+    return EXIT.ok;
+  }
+  const report = ciReport(store.completedRuns(ids), repos, range, by, now);
   if (args.json) io.out(JSON.stringify(report, null, 2));
   else if (args.csv) writeCsv(io, report);
   else writeTable(io, report);
@@ -182,4 +206,120 @@ function writeCsv(io: Io, report: Report) {
     for (const bucket of group.buckets) emit("bucket", bucket.start, bucket.stats);
   }
   for (const red of report.red) row({ kind: "red", ...red });
+}
+
+function sparkline(values: (number | null)[]): string {
+  const peak = values.reduce<number>((max, value) => Math.max(max, value ?? 0), 1);
+  return values.map((value) => (value === null ? " " : "▁▂▃▄▅▆▇█"[Math.round((7 * value) / peak)])).join("");
+}
+
+function writeTraffic(io: Io, report: Traffic) {
+  io.out(`Traffic from stored GitHub data, ${report.from} to ${report.through} (${report.bucket}, UTC)`);
+  io.out(
+    "Today is partial. History starts up to 14 days before first collection. A dash means not collected.",
+  );
+  io.out(`Total views: ${report.totals.views ?? "-"}\tTotal clones: ${report.totals.clones ?? "-"}`);
+  if (report.totals.views === null && report.totals.clones === null)
+    io.out("No daily traffic in this range.");
+  else {
+    io.out("Start\tViews\tClones");
+    for (const point of report.buckets)
+      io.out(`${point.start}\t${point.views ?? "-"}\t${point.clones ?? "-"}`);
+    if (/utf-?8/i.test(io.env.LC_ALL || io.env.LC_CTYPE || io.env.LANG || "")) {
+      io.out(`Views  ${sparkline(report.buckets.map((point) => point.views))}`);
+      io.out(`Clones ${sparkline(report.buckets.map((point) => point.clones))}`);
+    }
+    io.out("Unique visitors and cloners are daily per repository and cannot be summed.");
+    if (report.bucket === "day") {
+      io.out("Day\tRepository\tUnique visitors\tUnique cloners");
+      for (const point of report.buckets) {
+        for (const item of point.uniques) {
+          io.out(`${point.start}\t${plain(item.repo)}\t${item.visitors ?? "-"}\t${item.cloners ?? "-"}`);
+        }
+      }
+    }
+  }
+  io.out(
+    `Top ${report.topLimitPerRepo} referrers and pages per repository, rolling ${report.rollingDays}-day totals at each snapshot.`,
+  );
+  for (const item of report.snapshotDays) io.out(`Latest snapshot: ${plain(item.repo)} ${item.day}`);
+  if (report.referrers.length) io.out("Repository\tReferrer\tCount\tUniques");
+  for (const item of report.referrers) {
+    io.out(`${plain(item.repo)}\t${plain(item.referrer)}\t${item.count}\t${item.uniques}`);
+  }
+  if (report.pages.length) io.out("Repository\tPath\tTitle\tCount\tUniques");
+  for (const item of report.pages) {
+    io.out(`${plain(item.repo)}\t${plain(item.path)}\t${plain(item.title)}\t${item.count}\t${item.uniques}`);
+  }
+  if (report.referrerTrend.length) io.out("Snapshot\tRepository\tReferrer\tRolling 14-day count");
+  for (const point of report.referrerTrend) {
+    io.out(`${point.day}\t${plain(point.repo)}\t${plain(point.referrer)}\t${point.count}`);
+  }
+}
+
+function writeTrafficCsv(io: Io, report: Traffic) {
+  const columns = [
+    "kind",
+    "range",
+    "bucket",
+    "start",
+    "repo",
+    "views",
+    "clones",
+    "visitors",
+    "cloners",
+    "referrer",
+    "path",
+    "title",
+    "count14d",
+    "uniques14d",
+  ] as const;
+  type Fields = Partial<Record<(typeof columns)[number], string | number | null>>;
+  const row = (fields: Fields) => {
+    const values: Fields = { range: report.range, ...fields };
+    io.out(columns.map((key) => csvCell(values[key])).join(","));
+  };
+  io.out(columns.join(","));
+  row({ kind: "total", ...report.totals });
+  for (const point of report.buckets) {
+    row({
+      kind: "bucket",
+      bucket: report.bucket,
+      start: point.start,
+      views: point.views,
+      clones: point.clones,
+    });
+    for (const item of point.uniques) row({ kind: "uniques", bucket: "day", start: point.start, ...item });
+  }
+  for (const item of report.snapshotDays) row({ kind: "snapshot", start: item.day, repo: item.repo });
+  for (const item of report.referrers) {
+    row({
+      kind: "referrer",
+      repo: item.repo,
+      start: item.day,
+      referrer: item.referrer,
+      count14d: item.count,
+      uniques14d: item.uniques,
+    });
+  }
+  for (const item of report.pages) {
+    row({
+      kind: "page",
+      repo: item.repo,
+      start: item.day,
+      path: item.path,
+      title: item.title,
+      count14d: item.count,
+      uniques14d: item.uniques,
+    });
+  }
+  for (const item of report.referrerTrend) {
+    row({
+      kind: "referrer-trend",
+      repo: item.repo,
+      start: item.day,
+      referrer: item.referrer,
+      count14d: item.count,
+    });
+  }
 }

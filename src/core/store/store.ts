@@ -36,6 +36,23 @@ export interface TrafficCount {
   uniques: number;
 }
 
+interface TrafficSnapshot {
+  repoId: number;
+  day: string;
+}
+
+export interface TrafficRows {
+  daily: (TrafficSnapshot & {
+    views: number | null;
+    viewUniques: number | null;
+    clones: number | null;
+    cloneUniques: number | null;
+  })[];
+  referrers: (TrafficSnapshot & { referrer: string; count: number; uniques: number })[];
+  paths: (TrafficSnapshot & { path: string; title: string; count: number; uniques: number })[];
+  collections: TrafficSnapshot[];
+}
+
 export interface RunInput {
   id: number;
   repoId: number;
@@ -267,6 +284,38 @@ export class Store implements HttpCache {
   }
 
   // --- Traffic --------------------------------------------------------------
+
+  /** A successful collection can return two empty top-ten lists, leaving no rows to date them. */
+  recordTrafficDay(repoId: number, day: string): void {
+    this.setMeta(`traffic_day:${repoId}`, day);
+  }
+
+  trafficRows(repoIds: readonly number[], from: string, through: string): TrafficRows {
+    if (!repoIds.length) return { daily: [], referrers: [], paths: [], collections: [] };
+    const ids = JSON.stringify([...new Set(repoIds)]);
+    const where = "WHERE repo_id IN (SELECT value FROM json_each(?)) AND day BETWEEN ? AND ?";
+    const read = (sql: string) => this.query(sql, ids, from, through);
+    // A concurrent WAL collector may advance the snapshot marker between selects.
+    // A savepoint pins one read snapshot and also works inside an existing transaction.
+    this.#db.exec("SAVEPOINT traffic_report");
+    try {
+      const rows = {
+        daily: read(`SELECT repo_id AS repoId, day, views, view_uniques AS viewUniques, clones,
+          clone_uniques AS cloneUniques FROM traffic_daily ${where} ORDER BY day, repo_id`),
+        referrers: read(`SELECT repo_id AS repoId, day, referrer, count, uniques
+          FROM traffic_referrers ${where} ORDER BY day, repo_id, count DESC, referrer`),
+        paths: read(`SELECT repo_id AS repoId, day, path, title, count, uniques
+          FROM traffic_paths ${where} ORDER BY day, repo_id, count DESC, path`),
+        collections: read(`SELECT ids.value AS repoId, meta.value AS day FROM json_each(?) AS ids
+          JOIN meta ON meta.key = 'traffic_day:' || ids.value WHERE meta.value BETWEEN ? AND ?`),
+      } as unknown as TrafficRows;
+      this.#db.exec("RELEASE traffic_report");
+      return rows;
+    } catch (error) {
+      this.#db.exec("ROLLBACK TO traffic_report; RELEASE traffic_report");
+      throw error;
+    }
+  }
 
   putViews(repoId: number, days: TrafficCount[]): void {
     const statement = this.#db.prepare(

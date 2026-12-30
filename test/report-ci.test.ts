@@ -333,6 +333,34 @@ test("overview orders equivalent UTC timestamp formats by instant before id", as
   assert.match(report.out, /me\/App,green,0,/);
 });
 
+test("CI does not combine a previous repository name with runs from a new collection", () => {
+  seed(run(1, 3, { conclusion: "failure" }));
+  const reader = new Store(db);
+  const writer = new Store(db);
+  try {
+    const list = reader.listRepos.bind(reader);
+    reader.listRepos = () => {
+      const repos = list();
+      writer.upsertRepo({ ...repo, fullName: "me/new" }, "later");
+      writer.putRun(run(2, 1));
+      return repos;
+    };
+    const out: string[] = [];
+    const result = reportCommand(
+      reader,
+      { env: {}, out: (line) => out.push(line), err: (message) => assert.fail(message) },
+      parseReport(["ci"], { json: true }),
+    );
+    assert.equal(result, 1);
+    const report = JSON.parse(out.join("\n")) as ReturnType<typeof ciReport>;
+    assert.equal(report.red[0]?.repo, "me/App");
+    assert.equal(reader.counts().runs, 2);
+  } finally {
+    writer.close();
+    reader.close();
+  }
+});
+
 test("overview selects the repository name and branch from the same collection", () => {
   seed(run(1, 3, { conclusion: "failure" }));
   const reader = new Store(db);

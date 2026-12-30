@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, beforeEach, test } from "node:test";
+import { parseReport, reportCommand } from "../src/cli/commands/report.js";
 import { main } from "../src/cli/main.js";
 import type { trafficReport } from "../src/core/metrics/traffic.js";
 import { Store, type RepoInput } from "../src/core/store/store.js";
@@ -91,6 +92,34 @@ test("stored dates are inclusive, duplicate ids do not duplicate observations an
     assert.deepEqual(store.trafficRows([1], "", day(2)).collections, []);
   } finally {
     store.close();
+  }
+});
+
+test("traffic reads repository names and measurements from the same collection", () => {
+  seed();
+  const reader = new Store(db);
+  const writer = new Store(db);
+  try {
+    const list = reader.listRepos.bind(reader);
+    reader.listRepos = () => {
+      const repos = list();
+      writer.upsertRepo({ ...repo, fullName: "me/new" }, "later");
+      writer.putViews(1, [{ day: day(1), count: 42, uniques: 4 }]);
+      return repos;
+    };
+    const out: string[] = [];
+    const result = reportCommand(
+      reader,
+      { env: {}, out: (line) => out.push(line), err: (message) => assert.fail(message) },
+      parseReport(["traffic"], { json: true }),
+    );
+    assert.equal(result, 0);
+    const report = JSON.parse(out.join("\n")) as ReturnType<typeof trafficReport>;
+    assert.equal(report.totals.views, 7);
+    assert.equal(reader.trafficRows([1], day(1), day(1)).daily[0]?.views, 42);
+  } finally {
+    writer.close();
+    reader.close();
   }
 });
 

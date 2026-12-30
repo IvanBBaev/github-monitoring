@@ -53,32 +53,36 @@ function choice<T extends string>(option: string, values: string[] | undefined, 
 export function reportCommand(store: Store, io: Io, args: ReturnType<typeof parseReport>): number {
   const { names, range, by } = args;
   const now = new Date();
-  if (args.kind === "overview") {
-    const selection = store.readSnapshot(() => {
-      const repos = selectRepos(store, io, names);
-      if (!repos) return undefined;
-      const ids = repos.map((repo) => repo.id);
-      return { repos, rows: overviewRows(store, ids, overviewStart(range, now), now) };
-    });
-    if (!selection) return EXIT.problems;
+  const selection = store.readSnapshot(() => {
+    const repos = selectRepos(store, io, names);
+    if (!repos) return undefined;
+    const ids = repos.map((repo) => repo.id);
+    if (args.kind === "overview") {
+      const rows = overviewRows(store, ids, overviewStart(range, now), now);
+      return { kind: "overview" as const, repos, rows };
+    }
+    if (args.kind === "traffic") {
+      const from = range === "all" ? "" : new Date(reportWindow(range, now).from).toISOString().slice(0, 10);
+      const rows = store.trafficRows(ids, from, now.toISOString().slice(0, 10));
+      return { kind: "traffic" as const, repos, rows };
+    }
+    return { kind: "ci" as const, repos, rows: store.completedRuns(ids) };
+  });
+  if (!selection) return EXIT.problems;
+  if (selection.kind === "overview") {
     const report = overviewReport(selection.rows, selection.repos, range, now);
     if (args.json) io.out(JSON.stringify(report, null, 2));
     else writeOverview(io, report, args.csv ?? false);
     return EXIT.ok;
   }
-  const repos = selectRepos(store, io, names);
-  if (!repos) return EXIT.problems;
-  const ids = repos.map((repo) => repo.id);
-  if (args.kind === "traffic") {
-    const from = range === "all" ? "" : new Date(reportWindow(range, now).from).toISOString().slice(0, 10);
-    const rows = store.trafficRows(ids, from, now.toISOString().slice(0, 10));
-    const traffic = trafficReport(rows, repos, range, now);
+  if (selection.kind === "traffic") {
+    const traffic = trafficReport(selection.rows, selection.repos, range, now);
     if (args.json) io.out(JSON.stringify(traffic, null, 2));
     else if (args.csv) writeTrafficCsv(io, traffic);
     else writeTraffic(io, traffic);
     return EXIT.ok;
   }
-  const report = ciReport(store.completedRuns(ids), repos, range, by, now);
+  const report = ciReport(selection.rows, selection.repos, range, by, now);
   if (args.json) io.out(JSON.stringify(report, null, 2));
   else if (args.csv) writeCsv(io, report);
   else writeTable(io, report);

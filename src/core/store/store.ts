@@ -494,7 +494,8 @@ export class Store implements HttpCache {
     const repos = one("SELECT COUNT(*) AS n, COALESCE(SUM(tracked), 0) AS tracked FROM repos WHERE gone = 0");
     const traffic = one("SELECT COUNT(*) AS n, MIN(day) AS first, MAX(day) AS last FROM traffic_daily");
     const runs = one(
-      "SELECT COUNT(*) AS n, MIN(created_at) AS first, MAX(created_at) AS last FROM workflow_runs",
+      `SELECT COUNT(*) AS n, MIN(date(created_at)) AS first, MAX(date(created_at)) AS last
+       FROM workflow_runs`,
     );
     return {
       repos: repos["n"] as number,
@@ -504,8 +505,8 @@ export class Store implements HttpCache {
       firstTrafficDay: traffic["first"] as string | null,
       lastTrafficDay: traffic["last"] as string | null,
       runs: runs["n"] as number,
-      firstRunDay: (runs["first"] as string | null)?.slice(0, 10) ?? null,
-      lastRunDay: (runs["last"] as string | null)?.slice(0, 10) ?? null,
+      firstRunDay: runs["first"] as string | null,
+      lastRunDay: runs["last"] as string | null,
     };
   }
 

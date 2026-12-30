@@ -42,7 +42,7 @@ const repo: RepoInput = {
 };
 const day = "2024-02-29";
 
-function seed() {
+function seed(created: Record<number, string> = {}) {
   const store = new Store(db);
   try {
     store.upsertRepo({ ...repo, id: 3, fullName: "me/gone" }, "2024-02-28");
@@ -71,7 +71,7 @@ function seed() {
         status: "queued",
         conclusion: null,
         runAttempt: 1,
-        createdAt: id === 2 ? "2024-02-28T23:59:59Z" : "2024-02-29T00:00:00Z",
+        createdAt: created[id] ?? (id === 2 ? "2024-02-28T23:59:59Z" : "2024-02-29T00:00:00Z"),
         runStartedAt: null,
         updatedAt: "2024-03-01T10:00:00Z",
         htmlUrl: "https://example.test/run",
@@ -179,6 +179,38 @@ test("CSV protects spreadsheet cells and quotes embedded newlines while JSON kee
   const referrers = JSON.parse((await cli("traffic_referrers", "--json")).out) as { referrer: string }[];
   assert.equal(referrers[0]?.referrer, " =SUM(A1)");
   assert.ok((await cli("traffic_paths")).out.endsWith('1,2024-02-29,/a,"a, ""b""\nc",1,1'));
+});
+
+test("workflow exports filter and order by UTC instant while retaining the original timestamps", async () => {
+  seed({
+    1: "2024-02-29T00:30:00+01:00",
+    2: "2024-02-28T23:30:00-01:00",
+    3: "2024-02-29T00:15:00Z",
+  });
+  const result = await cli("workflow_runs", "--json", "--since", day);
+  const rows = JSON.parse(result.out) as { id: number; created_at: string }[];
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    [3, 2],
+  );
+  assert.equal(rows[1]?.created_at, "2024-02-28T23:30:00-01:00");
+  const all = JSON.parse((await cli("workflow_runs", "--json")).out) as { id: number }[];
+  assert.deepEqual(
+    all.map((row) => row.id),
+    [1, 3, 2],
+  );
+});
+
+test("the workflow date range for status uses UTC days across month boundaries", () => {
+  seed({ 1: "2024-03-01T00:30:00+01:00", 2: "2024-02-28T23:30:00-01:00" });
+  const store = new Store(db);
+  try {
+    const counts = store.counts();
+    assert.equal(counts.firstRunDay, day);
+    assert.equal(counts.lastRunDay, day);
+  } finally {
+    store.close();
+  }
 });
 
 test("runs use creation time, include in-flight attempts and sort ties by id", async () => {

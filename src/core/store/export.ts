@@ -31,8 +31,8 @@ const tables = {
   workflow_runs: {
     columns:
       "id repo_id workflow_id name head_branch head_sha event status conclusion run_attempt created_at run_started_at updated_at html_url",
-    date: "created_at",
-    order: "created_at, repo_id, id",
+    date: "date(created_at)",
+    order: "julianday(created_at), repo_id, id",
   },
 };
 
@@ -42,12 +42,13 @@ export function exportRows(store: Store, table: keyof typeof tables, ids: number
   const { columns, date, order } = tables[table];
   const fields = columns.split(" ");
   const key = table === "repos" ? "id" : "repo_id";
+  const filter = since ? `AND ${date} >= ?` : "";
   const rows = store.query(
     `SELECT ${fields.join(", ")} FROM ${table}
-     WHERE ${key} IN (SELECT value FROM json_each(?)) AND ${date} >= ?
+     WHERE ${key} IN (SELECT value FROM json_each(?)) ${filter}
      ORDER BY ${order}`,
     JSON.stringify(ids),
-    since,
+    ...(since ? [since] : []),
   );
   return { fields, rows };
 }

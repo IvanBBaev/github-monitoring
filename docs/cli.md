@@ -70,6 +70,8 @@ No network. Shows the store path, the account, repositories tracked of total, ro
 date range per area, the last collection (time, outcome, requests, problems) and the rate
 limit seen then. Traffic and workflow counts include all stored rows. Only valid calendar days
 contribute to the displayed range. If no day is valid, the range is omitted.
+If the stored rate limit is missing or malformed, the table omits it and JSON
+returns `rateLimit: null`. Reading the status leaves the stored value unchanged.
 
 ```
 Store: /Users/me/.github-monitoring/data.db

@@ -79,6 +79,53 @@ test("status reads counts, collection and account from the same snapshot", () =>
   }
 });
 
+test("status keeps the journal readable when the stored rate limit is damaged", async () => {
+  const valid = { limit: 5000, remaining: 0, resetAt: "2026-03-01T04:05:06.000Z" };
+  const writer = new Store(db);
+  try {
+    writer.startCollection("2026-03-01T03:04:05Z", "cli", ["repos"]);
+    writer.setMeta("account_login", "example");
+    writer.setMeta("account_host", "api.github.com");
+    for (const raw of [
+      "{",
+      "null",
+      "42",
+      "{}",
+      JSON.stringify({ ...valid, limit: 1.5 }),
+      JSON.stringify({ ...valid, remaining: -1 }),
+      JSON.stringify({ ...valid, remaining: 5001 }),
+      JSON.stringify({ ...valid, remaining: "0" }),
+      JSON.stringify({ ...valid, resetAt: "2026-02-29T04:05:06Z" }),
+      JSON.stringify({ ...valid, resetAt: "2026-03-01" }),
+      JSON.stringify({ ...valid, resetAt: "1969-12-31T23:59:59Z" }),
+      JSON.stringify({ ...valid, resetAt: "1970-01-01T00:00:00Z" }),
+      JSON.stringify({ ...valid, resetAt: "1970-01-01T01:00:00+01:00" }),
+    ]) {
+      writer.setMeta("rate_limit", raw);
+      const status = await cli(["status", "--json"]);
+      assert.equal(status.code, 0, status.err);
+      const body = JSON.parse(status.out) as { rateLimit: unknown; account: { login: string } };
+      assert.equal(body.rateLimit, null);
+      assert.equal(body.account.login, "example");
+      const text = await cli(["status"]);
+      assert.equal(text.code, 0, text.err);
+      assert.match(text.out, /Last collection: .*did not finish/);
+      assert.doesNotMatch(text.out, /Rate limit then/);
+      assert.equal(writer.getMeta("rate_limit"), raw);
+    }
+    const first = { ...valid, resetAt: "1970-01-01T00:00:01Z" };
+    writer.setMeta("rate_limit", JSON.stringify(first));
+    const early = await cli(["status", "--json"]);
+    assert.deepEqual((JSON.parse(early.out) as { rateLimit: unknown }).rateLimit, first);
+    writer.setMeta("rate_limit", JSON.stringify({ ...valid, unused: "internal" }));
+    const status = await cli(["status", "--json"]);
+    assert.deepEqual((JSON.parse(status.out) as { rateLimit: unknown }).rateLimit, valid);
+    assert.match((await cli(["status"])).out, /Rate limit then: 0 of 5000 left/);
+  } finally {
+    writer.close();
+  }
+});
+
 test("collect, then status reports what was stored", async () => {
   const collected = await cli(["collect"]);
   assert.equal(collected.code, 0, collected.err);

@@ -1,3 +1,4 @@
+import { utcDay } from "../../core/collect/utc-day.js";
 import type { CollectionRow, Store } from "../../core/store/store.js";
 import { EXIT, collectionProblem, type Io } from "../io.js";
 
@@ -9,11 +10,7 @@ export function statusCommand(store: Store, path: string, io: Io, json: boolean)
     host: store.getMeta("account_host")?.replace(/^api\./, ""),
     rate: store.getMeta("rate_limit"),
   }));
-  const limit = JSON.parse(rate ?? "null") as {
-    limit: number;
-    remaining: number;
-    resetAt: string;
-  } | null;
+  const limit = storedLimit(rate);
 
   if (json) {
     const account = login === undefined ? null : { login, host };
@@ -46,6 +43,34 @@ export function statusCommand(store: Store, path: string, io: Io, json: boolean)
     io.out(`Rate limit then: ${limit.remaining} of ${limit.limit} left, reset at ${limit.resetAt}`);
   }
   return EXIT.ok;
+}
+
+// A damaged optional snapshot must not hide the rest of the collection journal.
+function storedLimit(raw: string | undefined) {
+  if (!raw) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const { limit, remaining, resetAt } = parsed as Record<string, unknown>;
+  if (
+    typeof limit !== "number" ||
+    !Number.isSafeInteger(limit) ||
+    limit < 0 ||
+    typeof remaining !== "number" ||
+    !Number.isSafeInteger(remaining) ||
+    remaining < 0 ||
+    remaining > limit ||
+    typeof resetAt !== "string" ||
+    !resetAt.includes("T") ||
+    !utcDay(resetAt) ||
+    Date.parse(resetAt) <= 0
+  )
+    return null;
+  return { limit, remaining, resetAt };
 }
 
 function outcome(last: CollectionRow): string {

@@ -159,6 +159,19 @@ export class Store implements HttpCache {
     }
   }
 
+  /** Read related rows from one WAL snapshot, even inside another transaction. */
+  readSnapshot<T>(read: () => T): T {
+    this.#db.exec("SAVEPOINT report_read");
+    try {
+      const result = read();
+      this.#db.exec("RELEASE report_read");
+      return result;
+    } catch (error) {
+      this.#db.exec("ROLLBACK TO report_read; RELEASE report_read");
+      throw error;
+    }
+  }
+
   // --- HTTP cache -----------------------------------------------------------
 
   getCached(url: string): CachedResponse | undefined {
@@ -295,26 +308,19 @@ export class Store implements HttpCache {
     const ids = JSON.stringify([...new Set(repoIds)]);
     const where = "WHERE repo_id IN (SELECT value FROM json_each(?)) AND day BETWEEN ? AND ?";
     const read = (sql: string) => this.query(sql, ids, from, through);
-    // A concurrent WAL collector may advance the snapshot marker between selects.
-    // A savepoint pins one read snapshot and also works inside an existing transaction.
-    this.#db.exec("SAVEPOINT traffic_report");
-    try {
-      const rows = {
-        daily: read(`SELECT repo_id AS repoId, day, views, view_uniques AS viewUniques, clones,
+    return this.readSnapshot(
+      () =>
+        ({
+          daily: read(`SELECT repo_id AS repoId, day, views, view_uniques AS viewUniques, clones,
           clone_uniques AS cloneUniques FROM traffic_daily ${where} ORDER BY day, repo_id`),
-        referrers: read(`SELECT repo_id AS repoId, day, referrer, count, uniques
+          referrers: read(`SELECT repo_id AS repoId, day, referrer, count, uniques
           FROM traffic_referrers ${where} ORDER BY day, repo_id, count DESC, referrer`),
-        paths: read(`SELECT repo_id AS repoId, day, path, title, count, uniques
+          paths: read(`SELECT repo_id AS repoId, day, path, title, count, uniques
           FROM traffic_paths ${where} ORDER BY day, repo_id, count DESC, path`),
-        collections: read(`SELECT ids.value AS repoId, meta.value AS day FROM json_each(?) AS ids
+          collections: read(`SELECT ids.value AS repoId, meta.value AS day FROM json_each(?) AS ids
           JOIN meta ON meta.key = 'traffic_day:' || ids.value WHERE meta.value BETWEEN ? AND ?`),
-      } as unknown as TrafficRows;
-      this.#db.exec("RELEASE traffic_report");
-      return rows;
-    } catch (error) {
-      this.#db.exec("ROLLBACK TO traffic_report; RELEASE traffic_report");
-      throw error;
-    }
+        }) as unknown as TrafficRows,
+    );
   }
 
   putViews(repoId: number, days: TrafficCount[]): void {

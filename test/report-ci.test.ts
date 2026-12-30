@@ -3,8 +3,11 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, beforeEach, test } from "node:test";
+import { parseReport, reportCommand } from "../src/cli/commands/report.js";
 import { main } from "../src/cli/main.js";
 import { ciReport } from "../src/core/metrics/ci.js";
+import { overviewReport, overviewStart } from "../src/core/metrics/overview.js";
+import { overviewRows } from "../src/core/store/overview.js";
 import { Store, type RepoInput, type RunInput } from "../src/core/store/store.js";
 
 const directory = mkdtempSync(join(tmpdir(), "github-monitoring-ci-"));
@@ -210,4 +213,166 @@ test("invalid report arguments and misplaced options fail before creating the st
     assert.match(result.err, /--help/);
   }
   assert.equal(existsSync(db), false);
+});
+
+test("overview orders red default branches first and keeps a failing conclusion while a replacement runs", async () => {
+  seed(
+    run(1, 60, { repoId: 2, conclusion: "timed_out" }),
+    run(2, 1, { repoId: 2, status: "queued", conclusion: null }),
+    run(3, 1, { repoId: 2, workflowId: 11, conclusion: "startup_failure" }),
+    run(4, 1, { headBranch: "topic", conclusion: "failure" }),
+    run(5, 1, { status: "in_progress", conclusion: null }),
+    run(6, -2, { conclusion: "failure" }),
+  );
+  const result = await cli("report", "overview", "--repo", "ME/other", "--repo", "me/App", "--json");
+  assert.equal(result.code, 0);
+  const report = JSON.parse(result.out) as ReturnType<typeof overviewReport>;
+  assert.equal(report.range, "30d");
+  assert.deepEqual(
+    report.repositories.map(({ repo, ci, redWorkflows }) => [repo, ci, redWorkflows]),
+    [
+      ["me/other", "red", 2],
+      ["me/App", "running", 0],
+    ],
+  );
+  assert.equal(report.repositories[0]?.starChange, null);
+  assert.equal(report.repositories[1]?.views, null);
+});
+
+test("overview matches CI on tied run times and does not treat cancelled results as a success", async () => {
+  seed(run(5, 2, { conclusion: "failure" }), run(6, 2), run(7, 2, { repoId: 2, conclusion: "cancelled" }));
+  const result = await cli("report", "overview", "--csv");
+  assert.equal(result.code, 0);
+  assert.deepEqual(result.out.split("\n").slice(1), ["me/App,green,0,,,,,,,"]);
+  const other = await cli("report", "overview", "--repo", "me/other");
+  assert.match(other.out, /Issues \+ pull requests/);
+  assert.match(other.out, /me\/other\tnone/);
+});
+
+test("overview counts each day's views once across workflows and uses the previous UTC day for star change", () => {
+  seed();
+  const store = new Store(db);
+  const now = new Date("2026-03-01T04:30:00Z");
+  try {
+    store.upsertRepo({ ...repo, pushedAt: "2026-02-28T04:30:00Z" }, "current");
+    for (const id of [1, 2]) {
+      store.putRun(run(id, 1, { workflowId: id, createdAt: "2026-02-17T00:00:00Z" }));
+    }
+    const snapshot = (day: string, stars: number) =>
+      store.putSnapshot(1, day, { stars, openIssues: 7, forks: 3, sizeKb: 50 });
+    snapshot("2025-11-01", 10);
+    snapshot("2026-02-15", 18);
+    snapshot("2026-02-16", 15);
+    snapshot("2026-03-01", 16);
+    snapshot("2026-03-02", 99);
+    store.putViews(1, [
+      { day: "2026-02-15", count: 100, uniques: 10 },
+      { day: "2026-02-16", count: 3, uniques: 2 },
+      { day: "2026-03-01", count: 5, uniques: 2 },
+      { day: "2026-03-02", count: 100, uniques: 10 },
+    ]);
+    const repos = store.listRepos().filter((row) => row.id === 1);
+    const from = overviewStart("14d", now);
+    assert.equal(from, "2026-02-16");
+    const rows = overviewRows(store, [1], from, now);
+    assert.equal(rows.length, 2);
+    const result = overviewReport(rows, repos, "14d", now);
+    assert.deepEqual(result.repositories, [
+      {
+        repo: "me/App",
+        ci: "green",
+        redWorkflows: 0,
+        pushedAt: "2026-02-28T04:30:00Z",
+        pushAgeSeconds: 86400,
+        snapshotDay: "2026-03-01",
+        issuesAndPullRequests: 7,
+        stars: 16,
+        starChange: -2,
+        views: 8,
+      },
+    ]);
+    const all = overviewReport(overviewRows(store, [1], null, now), repos, "all", now);
+    assert.equal(all.from, null);
+    assert.equal(all.repositories[0]?.starChange, 6);
+    assert.equal(all.repositories[0]?.views, 108);
+  } finally {
+    store.close();
+  }
+});
+
+test("overview preserves measured zeros without inventing a baseline or a push date", async () => {
+  seed();
+  const store = new Store(db);
+  try {
+    store.putSnapshot(1, "2025-04-03", { stars: 0, openIssues: 0, forks: 0, sizeKb: 1 });
+    store.putViews(1, [{ day: "2025-04-03", count: 0, uniques: 0 }]);
+  } finally {
+    store.close();
+  }
+  const report = await cli("report", "overview", "--range", "all");
+  assert.match(report.out, /me\/App\tnone\t-\t0\t0\t-\t0\t2025-04-03/);
+});
+
+test("overview rejects CI-only options before store creation and renders an empty selection", async () => {
+  for (const option of ["--by=repo", "--no-fail"]) {
+    assert.equal((await cli("report", "overview", option)).code, 2);
+    assert.equal(existsSync(db), false);
+  }
+  assert.match((await cli("report", "overview")).out, /No repositories selected/);
+  const absent = await cli("report", "overview", "--repo", "me/unknown");
+  assert.equal(absent.code, 1);
+  assert.equal(absent.out, "");
+});
+
+test("overview orders equivalent UTC timestamp formats by instant before id", async () => {
+  seed(
+    run(10, 2, { createdAt: "2025-02-01T04:00:00Z", conclusion: "failure" }),
+    run(9, 2, { createdAt: "2025-02-01T04:00:00.500Z" }),
+  );
+  const report = await cli("report", "overview", "--csv");
+  assert.match(report.out, /me\/App,green,0,/);
+});
+
+test("overview selects the repository name and branch from the same collection", () => {
+  seed(run(1, 3, { conclusion: "failure" }));
+  const reader = new Store(db);
+  const writer = new Store(db);
+  try {
+    const list = reader.listRepos.bind(reader);
+    reader.listRepos = () => {
+      const repos = list();
+      writer.upsertRepo({ ...repo, fullName: "me/new", defaultBranch: "next" }, "later");
+      return repos;
+    };
+    const out: string[] = [];
+    const result = reportCommand(
+      reader,
+      { env: {}, out: (line) => out.push(line), err: (message) => assert.fail(message) },
+      parseReport(["overview"], { csv: true }),
+    );
+    assert.equal(result, 0);
+    assert.match(out.join("\n"), /me\/App,red,1,/);
+    assert.ok(list().some((row) => row.fullName === "me/new"));
+  } finally {
+    writer.close();
+    reader.close();
+  }
+});
+
+test("overview does not attribute star changes across a gap before the requested period", () => {
+  seed();
+  const store = new Store(db);
+  try {
+    const now = new Date("2026-03-01T04:30:00Z");
+    const repos = store.listRepos().filter((row) => row.id === 1);
+    const snapshot = { stars: 18, openIssues: 1, forks: 0, sizeKb: 10 };
+    store.putSnapshot(1, "2026-02-14", { ...snapshot, stars: 10 });
+    store.putSnapshot(1, "2026-03-01", snapshot);
+    const rows = overviewRows(store, [1], overviewStart("14d", now), now);
+    const report = overviewReport(rows, repos, "14d", now);
+    assert.equal(report.repositories[0]?.stars, 18);
+    assert.equal(report.repositories[0]?.starChange, null);
+  } finally {
+    store.close();
+  }
 });

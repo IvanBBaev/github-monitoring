@@ -5,6 +5,9 @@ export type CiRange = ReportRange;
 export type CiGrouping = "workflow" | "repo" | "branch";
 type Point = { run: RunInput; repo: RepoRow; timestamp: number };
 const failures = new Set(["failure", "startup_failure", "timed_out"]);
+export function isFailure(conclusion: string | null): boolean {
+  return failures.has(conclusion ?? "");
+}
 const events = new Set(["push", "pull_request", "schedule", "workflow_dispatch"]);
 
 function durations(rows: Point[]) {
@@ -42,7 +45,7 @@ function summarize(rows: Point[]) {
     if (run.conclusion === "success") {
       success++;
       if (run.runAttempt > 1) flaky++;
-    } else if (failures.has(run.conclusion ?? "")) failure++;
+    } else if (isFailure(run.conclusion)) failure++;
     else if (run.conclusion === "cancelled") cancelled++;
     const event = events.has(run.event) ? run.event : "other";
     activity[event] = activity[event]! + 1;
@@ -84,11 +87,10 @@ function redWorkflows(points: Point[]) {
     const key = workflowKey(point);
     last.set(key, point);
     if (run.conclusion === "success") firstFailure.delete(key);
-    else if (failures.has(run.conclusion ?? "") && !firstFailure.has(key))
-      firstFailure.set(key, run.createdAt);
+    else if (isFailure(run.conclusion) && !firstFailure.has(key)) firstFailure.set(key, run.createdAt);
   }
   return [...last.values()]
-    .filter(({ run }) => failures.has(run.conclusion ?? ""))
+    .filter(({ run }) => isFailure(run.conclusion))
     .sort((a, b) => b.timestamp - a.timestamp || b.run.id - a.run.id)
     .map((point) => ({
       repo: point.repo.fullName,

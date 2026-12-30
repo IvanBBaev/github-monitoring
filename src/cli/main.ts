@@ -19,6 +19,10 @@ Commands:
     --repo <owner/name>         Only this repository; can be repeated
     --quiet                     Print problems only
   status                      Show what is stored and how the last collection went
+  report overview             Show CI, last push, open issues and PRs, stars and views per repository
+    --range <range>             14d, 30d (default), 90d, 1y or all
+    --repo <owner/name>         Select a repository by name; can be repeated
+    --csv                       Print a table instead of text or JSON
   report ci                   Show stored CI results and failing default-branch workflows
     --range <range>             14d, 30d (default), 90d, 1y or all
     --by <group>                workflow (default), repo or branch

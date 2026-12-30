@@ -8,7 +8,7 @@ and daily star and fork counts, into a SQLite file on your machine.
 
 Not affiliated with GitHub.
 
-**Status: early.** The collector and offline CI and traffic reports use simulated GitHub data in tests.
+**Status: early.** The collector and offline overview, CI and traffic reports use simulated GitHub data in tests.
 Real accounts still need verification. Further reports, charts and the VS Code extension are
 planned in [docs/](docs/README.md). Nothing is published to npm or the Marketplace.
 
@@ -26,11 +26,26 @@ node dist/cli.js collect       # fetch everything into ~/.github-monitoring/data
 node dist/cli.js status        # what is stored, how the last collection went
 node dist/cli.js repos         # which repositories are tracked
 node dist/cli.js report ci     # stored results for the last 30 days, grouped by workflow
+node dist/cli.js report overview # one row per tracked repository
 node dist/cli.js report traffic  # stored views and clones for the last 14 days
 node dist/cli.js repos untrack owner/name
 ```
 
 `node dist/cli.js --help` lists every option and exit code.
+
+### Repository overview
+
+`report overview` lists tracked repositories with failing default branches first.
+Repeat `--repo owner/name` to choose repositories. Use `--json` or `--csv` to save the table.
+The report shows the last push, open issues and pull requests combined, stars and views.
+Only `report ci` changes the exit code for failing builds.
+
+`--range` defaults to 30 days. It controls views and star changes. The change compares
+the latest snapshot with the snapshot from the UTC day immediately before the range.
+Without that baseline the change is unknown.
+With `--range all`, it compares the first and last snapshots. Missing observations
+stay blank in CSV and null in JSON. A running workflow does not clear an earlier failure
+until a newer run finishes.
 
 ### CI reports
 

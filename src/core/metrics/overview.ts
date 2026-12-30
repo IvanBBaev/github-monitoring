@@ -1,0 +1,52 @@
+import type { RepoRow } from "../store/store.js";
+import type { OverviewRow } from "../store/overview.js";
+import { isFailure } from "./ci.js";
+import { reportWindow, type ReportRange } from "./range.js";
+
+const running = new Set(["requested", "queued", "pending", "waiting", "in_progress"]);
+const priority = { red: 0, running: 1, green: 2, none: 3 };
+
+export function overviewStart(range: ReportRange, now: Date) {
+  return range === "all" ? null : new Date(reportWindow(range, now).from).toISOString().slice(0, 10);
+}
+
+export function overviewReport(
+  rows: readonly OverviewRow[],
+  repos: readonly RepoRow[],
+  range: ReportRange,
+  now: Date,
+) {
+  const grouped = new Map<number, OverviewRow[]>();
+  for (const row of rows) {
+    const group = grouped.get(row.repoId) ?? [];
+    group.push(row);
+    grouped.set(row.repoId, group);
+  }
+  const repositories = repos.map((repo) => {
+    const group = grouped.get(repo.id) ?? [];
+    const latest = group[0];
+    const stars = latest?.stars ?? null;
+    const baseline = latest?.previousStars ?? null;
+    const pushed = Date.parse(repo.pushedAt ?? "");
+    const age = now.getTime() - pushed;
+    const red = group.filter((row) => isFailure(row.lastConclusion)).length;
+    let ci: keyof typeof priority = "none";
+    if (red) ci = "red";
+    else if (group.some((row) => running.has(row.latestStatus ?? ""))) ci = "running";
+    else if (group.some((row) => row.lastConclusion === "success")) ci = "green";
+    return {
+      repo: repo.fullName,
+      ci,
+      redWorkflows: red,
+      pushedAt: Number.isFinite(age) && age >= 0 ? repo.pushedAt : null,
+      pushAgeSeconds: Number.isFinite(age) && age >= 0 ? Math.floor(age / 1000) : null,
+      snapshotDay: latest?.snapshotDay ?? null,
+      issuesAndPullRequests: latest?.openIssues ?? null,
+      stars,
+      starChange: stars === null || baseline === null ? null : stars - baseline,
+      views: latest?.views ?? null,
+    };
+  });
+  repositories.sort((a, b) => priority[a.ci] - priority[b.ci] || a.repo.localeCompare(b.repo, "en"));
+  return { range, from: overviewStart(range, now), through: now.toISOString().slice(0, 10), repositories };
+}

@@ -1,5 +1,7 @@
 import { csvCell, repoNames, selectRepos } from "../report-options.js";
 import { ciReport, type Stats } from "../../core/metrics/ci.js";
+import { overviewReport, overviewStart } from "../../core/metrics/overview.js";
+import { overviewRows } from "../../core/store/overview.js";
 import { reportWindow } from "../../core/metrics/range.js";
 import { trafficReport } from "../../core/metrics/traffic.js";
 import type { Store } from "../../core/store/store.js";
@@ -21,9 +23,9 @@ interface Options {
 /** Validate before opening or creating a store. Only --repo can have multiple values. */
 export function parseReport(args: string[], options: Options) {
   const kind = args[0];
-  if (args.length !== 1 || (kind !== "ci" && kind !== "traffic"))
-    throw new UsageError("Use: report ci | traffic");
-  if (kind === "traffic" && (options.by || options["no-fail"])) {
+  if (args.length !== 1 || (kind !== "ci" && kind !== "traffic" && kind !== "overview"))
+    throw new UsageError("Use: report overview | ci | traffic");
+  if (kind !== "ci" && (options.by || options["no-fail"])) {
     throw new UsageError("--by and --no-fail apply only to report ci.");
   }
   if (options.csv && options.json) throw new UsageError("Choose either --csv or --json.");
@@ -50,10 +52,23 @@ function choice<T extends string>(option: string, values: string[] | undefined, 
 
 export function reportCommand(store: Store, io: Io, args: ReturnType<typeof parseReport>): number {
   const { names, range, by } = args;
+  const now = new Date();
+  if (args.kind === "overview") {
+    const selection = store.readSnapshot(() => {
+      const repos = selectRepos(store, io, names);
+      if (!repos) return undefined;
+      const ids = repos.map((repo) => repo.id);
+      return { repos, rows: overviewRows(store, ids, overviewStart(range, now), now) };
+    });
+    if (!selection) return EXIT.problems;
+    const report = overviewReport(selection.rows, selection.repos, range, now);
+    if (args.json) io.out(JSON.stringify(report, null, 2));
+    else writeOverview(io, report, args.csv ?? false);
+    return EXIT.ok;
+  }
   const repos = selectRepos(store, io, names);
   if (!repos) return EXIT.problems;
   const ids = repos.map((repo) => repo.id);
-  const now = new Date();
   if (args.kind === "traffic") {
     const from = range === "all" ? "" : new Date(reportWindow(range, now).from).toISOString().slice(0, 10);
     const rows = store.trafficRows(ids, from, now.toISOString().slice(0, 10));
@@ -299,5 +314,54 @@ function writeTrafficCsv(io: Io, report: Traffic) {
       referrer: item.referrer,
       count14d: item.count,
     });
+  }
+}
+
+function pushAge(seconds: number | null): string {
+  if (seconds === null) return "-";
+  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h`;
+  return `${Math.floor(seconds / 86400)}d`;
+}
+
+function writeOverview(io: Io, report: ReturnType<typeof overviewReport>, csv: boolean) {
+  if (csv) {
+    const columns = [
+      "repo",
+      "ci",
+      "redWorkflows",
+      "pushedAt",
+      "pushAgeSeconds",
+      "snapshotDay",
+      "issuesAndPullRequests",
+      "stars",
+      "starChange",
+      "views",
+    ] as const;
+    io.out(columns.join(","));
+    for (const repo of report.repositories) io.out(columns.map((key) => csvCell(repo[key])).join(","));
+    return;
+  }
+  io.out(`Repository overview, ${report.from ?? "first collection"} to ${report.through} (UTC)`);
+  if (!report.repositories.length) {
+    io.out("No repositories selected.");
+    return;
+  }
+  io.out("Repository\tCI\tLast push\tIssues + pull requests\tStars\tChange\tViews\tSnapshot");
+  for (const repo of report.repositories) {
+    const delta = repo.starChange;
+    io.out(
+      [
+        plain(repo.repo),
+        repo.ci,
+        pushAge(repo.pushAgeSeconds),
+        repo.issuesAndPullRequests ?? "-",
+        repo.stars ?? "-",
+        delta === null ? "-" : delta > 0 ? `+${delta}` : delta,
+        repo.views ?? "-",
+        repo.snapshotDay ?? "-",
+      ].join("\t"),
+    );
   }
 }

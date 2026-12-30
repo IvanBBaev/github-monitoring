@@ -5,7 +5,7 @@ import { overviewRows } from "../../core/store/overview.js";
 import { reportWindow } from "../../core/metrics/range.js";
 import { trafficReport } from "../../core/metrics/traffic.js";
 import type { Store } from "../../core/store/store.js";
-import { EXIT, UsageError, type Io } from "../io.js";
+import { EXIT, UsageError, plain, type Io } from "../io.js";
 
 type Report = ReturnType<typeof ciReport>;
 type Traffic = ReturnType<typeof trafficReport>;
@@ -104,11 +104,6 @@ export function reportCommand(store: Store, io: Io, args: ReturnType<typeof pars
   else if (args.csv) writeCsv(io, report);
   else writeTable(io, report);
   return report.red.length && !args.noFail ? EXIT.problems : EXIT.ok;
-}
-
-// Repository and workflow labels come from outside the terminal.
-function plain(text: string): string {
-  return text.replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, " ");
 }
 
 function trend(group: Group): string {

@@ -91,6 +91,29 @@ test("collect, then status reports what was stored", async () => {
   assert.match(status.out, /Last collection: .* — ok/);
 });
 
+test("collect and status show one line per problem and retain the original message in JSON", async () => {
+  const path = "/repos/me/app/actions/workflows";
+  const message = "Line 1\nLine 2\rMore\ttext\u2028next\u2029end\u202e!";
+  github.failures.set(path, { status: 422, body: JSON.stringify({ message }) });
+  try {
+    const collected = await cli(["collect", "--areas", "workflows", "--repo", "me/app", "--json"]);
+    assert.equal(collected.code, 1);
+    const line = "me/app — workflows: 422 Line 1 Line 2 More text next end !";
+    assert.equal(collected.err, line);
+    const errors = [{ repo: "me/app", area: "workflows", message: `422 ${message}` }];
+    assert.deepEqual((JSON.parse(collected.out) as { errors: unknown }).errors, errors);
+
+    const status = await cli(["status"]);
+    assert.equal(status.code, 0);
+    assert.ok(status.out.split("\n").includes(`  ${line}`));
+    const stored = await cli(["status", "--json"]);
+    const snapshot = JSON.parse(stored.out) as { lastCollection: { errors: unknown } };
+    assert.deepEqual(snapshot.lastCollection.errors, errors);
+  } finally {
+    github.failures.delete(path);
+  }
+});
+
 test("collect --areas workflows reads only workflow lists for the selected repository", async () => {
   github.log = [];
   const collected = await cli(["collect", "--areas", "workflows", "--repo", "ME/App"]);

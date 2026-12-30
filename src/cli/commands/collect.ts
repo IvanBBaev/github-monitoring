@@ -4,7 +4,7 @@ import { AREAS, collect, type Area } from "../../core/collect/collect.js";
 import { GitHubClient } from "../../core/github/client.js";
 import type { Store } from "../../core/store/store.js";
 import { version } from "../../core/version.js";
-import { EXIT, UsageError, type Io } from "../io.js";
+import { EXIT, UsageError, collectionProblem, type Io } from "../io.js";
 import { repoNames } from "../report-options.js";
 
 export interface CollectArgs {
@@ -105,7 +105,7 @@ export async function collectCommand(store: Store, io: Io, args: CollectArgs): P
     const left = limit ? ` Rate limit: ${limit.remaining} of ${limit.limit} left.` : "";
     io.out(`Requests: ${result.requests} (${result.notModified} not modified).${left}`);
   }
-  for (const error of result.errors) io.err(`${error.repo} — ${error.area}: ${error.message}`);
+  for (const error of result.errors) io.err(collectionProblem(error));
 
   if (result.budgetReached) {
     io.err("Request budget reached. Resume with backfill runs. Incomplete months will restart.");

@@ -1,5 +1,5 @@
 import type { CollectionRow, Store } from "../../core/store/store.js";
-import { EXIT, type Io } from "../io.js";
+import { EXIT, collectionProblem, type Io } from "../io.js";
 
 export function statusCommand(store: Store, path: string, io: Io, json: boolean): number {
   const { counts, last, login, host, rate } = store.readSnapshot(() => ({
@@ -41,7 +41,7 @@ export function statusCommand(store: Store, path: string, io: Io, json: boolean)
     return EXIT.ok;
   }
   io.out(`Last collection: ${last.startedAt} — ${outcome(last)}`);
-  for (const error of last.errors) io.out(`  ${error.repo} — ${error.area}: ${error.message}`);
+  for (const error of last.errors) io.out(`  ${collectionProblem(error)}`);
   if (limit) {
     io.out(`Rate limit then: ${limit.remaining} of ${limit.limit} left, reset at ${limit.resetAt}`);
   }

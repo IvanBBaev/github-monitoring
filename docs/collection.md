@@ -123,8 +123,11 @@ A separate command, because it can cost thousands of requests:
 
 ### Weekly deep pass (M2)
 
-Once every 7 days the runs collector ignores the early-stop rule for the pages covering the
-last 30 days, to pick up late re-runs.
+The first runs collection for each repository and the next one at least seven UTC days
+later look past unchanged pages for late re-runs. This covers today and the previous 29
+UTC days, subject to the same `maxRunPages` cap. The collector saves the UTC day in
+`meta` under `runs.deep.<repo_id>` in the same transaction as the runs. A failed walk
+leaves the pass due for the next collection.
 
 ### Later collectors
 

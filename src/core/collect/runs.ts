@@ -2,12 +2,20 @@ import type { GitHubClient } from "../github/client.js";
 import type { ApiRun } from "../github/types.js";
 import type { RepoRow, RunInput, Store } from "../store/store.js";
 
+const DAY = 86_400_000;
+
 export async function collectRuns(
   client: GitHubClient,
   store: Store,
   repo: RepoRow,
   maxPages: number,
+  today: string,
 ): Promise<void> {
+  const marker = `runs.deep.${repo.id}`;
+  const midnight = Date.parse(today);
+  const elapsed = midnight - Date.parse(store.getMeta(marker) ?? "");
+  const deep = !Number.isFinite(elapsed) || elapsed < 0 || elapsed >= 7 * DAY;
+  const from = midnight - 29 * DAY;
   const fetched: RunInput[] = [];
   let pages = 0;
   for await (const page of client.pages<ApiRun>(`/repos/${repo.fullName}/actions/runs`, {
@@ -15,13 +23,18 @@ export async function collectRuns(
   })) {
     const runs = page.map((run) => toRow(repo.id, run));
     fetched.push(...runs);
-    // Runs come newest first. A page with nothing new means everything older is stored already.
-    if (runs.every((run) => store.hasRun(run)) || ++pages >= maxPages) break;
+    if (++pages >= maxPages) break;
+    // Re-runs keep their original creation time. Once a week, look past unchanged
+    // pages until the newest-first walk crosses the first of the last 30 UTC days.
+    const oldest = runs.at(-1);
+    if (deep && oldest && Date.parse(oldest.createdAt) >= from) continue;
+    if (runs.every((run) => store.hasRun(run))) break;
   }
   // Written only once the walk is over. Storing page by page would leave a hole when a later page
   // fails: the next collection would find page one unchanged and never look further.
   store.transaction(() => {
     for (const run of fetched) if (!store.hasRun(run)) store.putRun(run);
+    if (deep) store.setMeta(marker, today);
   });
 }
 

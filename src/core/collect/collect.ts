@@ -141,7 +141,7 @@ export async function collect(
         }
         if (areas.includes("runs")) {
           await attempt(repo.fullName, "runs", () =>
-            collectRuns(client, store, repo, options.maxRunPages ?? 10),
+            collectRuns(client, store, repo, options.maxRunPages ?? 10, today),
           );
         }
         if (areas.includes("workflows")) {

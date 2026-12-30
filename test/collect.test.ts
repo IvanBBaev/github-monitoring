@@ -228,6 +228,77 @@ test("the first collection of a busy repository is capped", async () => {
   assert.equal(store.counts().runs, 100);
 });
 
+function runHistory(count: number, day = 1): FakeRun[] {
+  const runs = Array.from({ length: count }, (_, index) => ({
+    id: 1000 + index,
+    created_at: new Date(Date.UTC(2026, 11, day, 0, index)).toISOString(),
+  }));
+  github.repos = [{ id: 1, full_name: "me/app", runs }];
+  return runs;
+}
+
+const firstPass = { areas: ["runs"], now: () => new Date("2026-12-23T23:59:00Z") };
+
+test("the seventh UTC day finds a late re-run on the oldest included day", async () => {
+  const runs = runHistory(101);
+  await run(firstPass);
+  runs[0]!.run_attempt = 2;
+  const attempt = () => store.query("SELECT run_attempt FROM workflow_runs WHERE id = 1000");
+
+  github.log = [];
+  await run({ areas: ["runs"], now: () => new Date("2026-12-29T23:59:00Z") });
+  assert.equal(github.requestsTo("/actions/runs"), 1);
+  assert.deepEqual(attempt(), [{ run_attempt: 1 }]);
+
+  github.log = [];
+  assert.deepEqual((await run({ areas: ["runs"] })).errors, []);
+  assert.equal(github.requestsTo("/actions/runs"), 2);
+  assert.deepEqual(attempt(), [{ run_attempt: 2 }]);
+  github.log = [];
+  await run({ areas: ["runs"] });
+  assert.equal(github.requestsTo("/actions/runs"), 1);
+});
+
+test("an interrupted deep pass stays due and retries from cached pages", async () => {
+  const runs = runHistory(201);
+  await run(firstPass);
+  runs[100]!.run_attempt = 2;
+  github.remaining = 1; // page one is unchanged, page two costs the last request
+  const stopped = await run({ areas: ["runs"] }, 0);
+  assert.equal(stopped.rateLimited, true);
+  assert.equal(store.getMeta("runs.deep.1"), "2026-12-23");
+  const attempt = () => store.query("SELECT run_attempt FROM workflow_runs WHERE id = 1100");
+  assert.deepEqual(attempt(), [{ run_attempt: 1 }]);
+
+  github.remaining = 5000;
+  github.log = [];
+  assert.deepEqual((await run({ areas: ["runs"] })).errors, []);
+  assert.equal(github.requestsTo("/actions/runs"), 3);
+  assert.equal(store.getMeta("runs.deep.1"), "2026-12-30");
+  assert.deepEqual(attempt(), [{ run_attempt: 2 }]);
+});
+
+test("a weekly pass stops at unchanged history outside the 30 UTC days", async () => {
+  runHistory(201, 0); // November 30
+  await run(firstPass);
+  github.log = [];
+  await run({ areas: ["runs"] });
+  assert.equal(github.requestsTo("/actions/runs"), 1);
+});
+
+test("weekly passes respect the page cap and are scheduled separately per repository", async () => {
+  runHistory(201);
+  github.repos.push({ id: 2, full_name: "me/other" });
+  await run({ ...firstPass, repos: ["me/app"] });
+  await run({ areas: ["runs"], repos: ["me/other"] });
+  assert.equal(store.getMeta("runs.deep.1"), "2026-12-23");
+  assert.equal(store.getMeta("runs.deep.2"), "2026-12-30");
+  github.log = [];
+  await run({ areas: ["runs"], repos: ["me/app"], maxRunPages: 2 });
+  assert.equal(github.requestsTo("/actions/runs"), 2);
+  assert.equal(store.getMeta("runs.deep.1"), "2026-12-30");
+});
+
 test("a re-run of an old workflow run updates the stored row", async () => {
   await run();
   Object.assign(github.repos[0]!.runs![1]!, {

@@ -205,6 +205,32 @@ test("calendar filter includes its first day and preserves zeros and nulls", asy
   assert.equal(snapshots.out.split("\n")[1], "1,2024-02-29,2,3,1,10");
 });
 
+test("a dated export excludes malformed snapshot days while a raw export keeps them", async () => {
+  const days = [day, "2024-02-31", "2024-03-01", "2024-03-02T00:00:00Z", "bad"];
+  const store = new Store(db);
+  try {
+    store.upsertRepo(repo, day);
+    for (const date of days) {
+      store.putSnapshot(1, date, { stars: 2, forks: 3, openIssues: 1, sizeKb: 10 });
+      store.putViews(1, [{ day: date, count: 2, uniques: 1 }]);
+      store.putReferrers(1, date, [{ referrer: "search", count: 2, uniques: 1 }]);
+      store.putPaths(1, date, [{ path: "/a", title: "Test", count: 2, uniques: 1 }]);
+    }
+  } finally {
+    store.close();
+  }
+  async function exportedDays(table: string, ...args: string[]) {
+    const result = await cli(table, "--json", ...args);
+    assert.equal(result.code, 0, result.err);
+    const rows = JSON.parse(result.out) as { day: string }[];
+    return rows.map((row) => row.day);
+  }
+  for (const table of ["repo_snapshots", "traffic_daily", "traffic_referrers", "traffic_paths"]) {
+    assert.deepEqual(await exportedDays(table, "--since", day), [day, "2024-03-01"], table);
+    assert.deepEqual(await exportedDays(table), days, table);
+  }
+});
+
 test("CSV protects spreadsheet cells and quotes embedded newlines while JSON keeps original strings", async () => {
   seed();
   const source = await cli("traffic_referrers", "--format", "csv");

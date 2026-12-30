@@ -124,7 +124,9 @@ node dist/cli.js export workflow_runs --repo owner/name --format json > runs.jso
 with no runs. Its rows have no dates, so use `workflow_runs` for a date-filtered history.
 
 `--since` includes the given UTC day. It uses the repository discovery timestamp
-(`seen_at`), run creation timestamp (`created_at`), or snapshot day. CSV is the default.
+(`seen_at`), run creation timestamp (`created_at`), or snapshot day. For tables with a
+`day` column, `--since` skips invalid calendar dates. Omit the filter to export all stored
+rows for the selected repositories. CSV is the default.
 It leaves missing values blank and prefixes formula-like text with an apostrophe.
 Use `--json` for the original strings and nulls. Exports can contain private repository data.
 

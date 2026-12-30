@@ -52,7 +52,11 @@ export function exportRows(store: Store, table: keyof typeof tables, ids: number
   if (since && date === null) throw new RangeError("The workflow list has no date column.");
   const fields = exportFields(table);
   const key = table === "repos" ? "id" : "repo_id";
-  const filter = since ? `AND ${date} >= ?` : "";
+  let filter = since ? `AND ${date} >= ?` : "";
+  if (since && date === "day") {
+    // Keep raw exports intact, but only compare calendar days in a dated export.
+    filter += " AND length(day) = 10 AND day = date(day, '+0 days')";
+  }
   const rows = store.query(
     `SELECT ${fields.join(", ")} FROM ${table}
      WHERE ${key} IN (SELECT value FROM json_each(?)) ${filter}

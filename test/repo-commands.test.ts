@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { Store } from "../src/core/store/store.js";
 import { main } from "../src/cli/main.js";
 
 async function repos(db: string, ...args: string[]) {
@@ -34,4 +35,54 @@ test("invalid repository commands leave the database directory untouched", async
     assert.match(result.err[0]!, /--help/);
     assert.equal(existsSync(parent), false);
   }
+});
+
+test("tracking emits one JSON receipt for distinct case-insensitive targets and applies known names", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "repos-actions-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const db = join(dir, "data.db");
+  const store = new Store(db);
+  try {
+    store.upsertRepo(
+      {
+        id: 1,
+        fullName: "me/App",
+        private: false,
+        fork: false,
+        archived: false,
+        defaultBranch: "main",
+        canPush: true,
+        canAdmin: false,
+        description: null,
+        homepage: null,
+        topics: [],
+        pushedAt: null,
+      },
+      "2026-03-10T00:00:00Z",
+    );
+    const partial = await repos(db, "untrack", "ME/app", "me/App", "Me/Missing", "me/missing", "--json");
+    assert.equal(partial.code, 1);
+    assert.deepEqual(partial.err, ["Not found: Me/Missing"]);
+    assert.equal(partial.out.length, 1);
+    assert.deepEqual(JSON.parse(partial.out[0]!), {
+      action: "untrack",
+      names: ["ME/app", "Me/Missing"],
+      missing: ["Me/Missing"],
+    });
+    assert.equal(store.listRepos()[0]!.tracked, false);
+    assert.deepEqual((await repos(db, "track", "me/App", "ME/APP")).out, ["Tracking 1 repository."]);
+    assert.equal(store.listRepos()[0]!.tracked, true);
+    const all = await repos(db, "untrack", "--all", "--json");
+    assert.equal(all.code, 0);
+    assert.deepEqual(JSON.parse(all.out[0]!), { action: "untrack", names: "all", missing: [] });
+    assert.equal(store.listRepos()[0]!.tracked, false);
+  } finally {
+    store.close();
+  }
+});
+
+test("automatic tracking emits the new default as JSON", async () => {
+  const result = await repos(":memory:", "auto", "off", "--json");
+  assert.equal(result.code, 0);
+  assert.deepEqual(JSON.parse(result.out[0]!), { action: "auto", trackNew: false });
 });

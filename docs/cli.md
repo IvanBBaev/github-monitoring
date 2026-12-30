@@ -93,6 +93,11 @@ Names match case-insensitively. An unknown name prints `Not found: <name>` and t
 is 1; the known names are still applied. `track`/`untrack` with neither names nor `--all`,
 or with both, is a usage error.
 
+Repeated names count once, keeping the spelling of the first occurrence. With `--json`,
+`track` and `untrack` print one object with `action`, `names` (the requested names or
+`"all"`) and `missing` (the unknown names). Missing names still go to standard error.
+`auto` returns `action` and the new boolean `trackNew`.
+
 List line: `[x] owner/name  (private, fork, archived, no traffic access)` — only the notes
 that apply, `public` or `private` always first.
 

@@ -21,7 +21,15 @@ export function parseRepos(args: string[], all: boolean): ReposRequest {
     case "untrack": {
       if (all === names.length > 0)
         throw new UsageError(`Use: repos ${action} <owner/name>...   or   repos ${action} --all`);
-      return { action, names: all ? "all" : names };
+      if (all) return { action, names: "all" };
+      // SQLite matches repository names case-insensitively. Keep the first
+      // spelling for diagnostics and count each target once.
+      const unique = new Map<string, string>();
+      for (const name of names) {
+        const key = name.toLowerCase();
+        if (!unique.has(key)) unique.set(key, name);
+      }
+      return { action, names: [...unique.values()] };
     }
     default:
       throw new UsageError(`Unknown repos action "${action}".`);
@@ -32,15 +40,17 @@ export function reposCommand(store: Store, request: ReposRequest, io: Io, json: 
   if (request.action === "list") return list(store, io, json);
   if (request.action === "auto") {
     store.trackNew = request.trackNew;
-    io.out(`New repositories will start as ${store.trackNew ? "tracked" : "not tracked"}.`);
+    if (json) io.out(JSON.stringify(request));
+    else io.out(`New repositories will start as ${request.trackNew ? "tracked" : "not tracked"}.`);
     return EXIT.ok;
   }
   const { action, names } = request;
-  const missing = store.setTracked(names, action === "track");
-  const changed = names.length - missing.length;
+  const missing = store.transaction(() => store.setTracked(names, action === "track"));
+  const changed = names === "all" ? null : names.length - missing.length;
   const what =
-    names === "all" ? "all repositories" : `${changed} ${changed === 1 ? "repository" : "repositories"}`;
-  io.out(`${action === "track" ? "Tracking" : "No longer tracking"} ${what}.`);
+    changed === null ? "all repositories" : `${changed} ${changed === 1 ? "repository" : "repositories"}`;
+  if (json) io.out(JSON.stringify({ ...request, missing }));
+  else io.out(`${action === "track" ? "Tracking" : "No longer tracking"} ${what}.`);
   for (const name of missing) io.err(`Not found: ${name}`);
   return missing.length > 0 ? EXIT.problems : EXIT.ok;
 }

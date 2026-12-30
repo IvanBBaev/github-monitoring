@@ -167,6 +167,46 @@ test("backfill recovers a truncated month by splitting it at adjacent UTC days",
   assert.equal(store.getMeta("backfill.runs.1"), "2026-12");
 });
 
+test("backfill counts a repeated run once and keeps its completed attempt", async () => {
+  const repo = github.repos[0]!;
+  const latest = { id: 11, created_at: "2026-12-30T00:00:00Z", run_attempt: 2 };
+  repo.created_at = latest.created_at;
+  repo.runWindows = {
+    "2026-12-30..2026-12-30": {
+      total: 1,
+      runs: [latest, { ...latest, status: "queued", conclusion: null }],
+    },
+  };
+  const counts: number[] = [];
+  const onMonth = ({ runs }: { runs: number }) => counts.push(runs);
+  const result = await run({ repos: ["me/app"], backfill: { onMonth } });
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(counts, [1]);
+  assert.equal(store.completedRuns([1])[0]?.runAttempt, 2);
+});
+
+test("a stale split window cannot discard a newer attempt seen in the original month", async () => {
+  const repo = github.repos[0]!;
+  const older = "2026-12-29T00:00:00Z";
+  const current = { id: 11, created_at: "2026-12-30T00:00:00Z" };
+  repo.created_at = older;
+  repo.runWindows = {
+    "2026-12-29..2026-12-30": { total: 2, runs: [{ ...current, run_attempt: 2 }] },
+    "2026-12-30..2026-12-30": { total: 1, runs: [{ ...current, conclusion: "failure" }] },
+    "2026-12-29..2026-12-29": { total: 1, runs: [{ id: 13, created_at: older }] },
+  };
+  const counts: number[] = [];
+  const onMonth = ({ runs }: { runs: number }) => counts.push(runs);
+  const result = await run({ repos: ["me/app"], backfill: { onMonth } });
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(counts, [2]);
+  assert.equal(store.counts().runs, 2);
+  assert.deepEqual(store.query("SELECT run_attempt, conclusion FROM workflow_runs WHERE id = 11"), [
+    { run_attempt: 2, conclusion: "success" },
+  ]);
+  assert.equal(store.getMeta("backfill.runs.1"), "2026-12");
+});
+
 test("backfill rejects a replaced run even when the split counts still add up", async () => {
   const repo = github.repos[0]!;
   const older = "2026-12-29T00:00:00Z";

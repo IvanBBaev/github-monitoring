@@ -27,9 +27,10 @@ async function readWindow(
   start: string,
   end: string,
   checkActive: () => void,
-): Promise<RunInput[]> {
+  observations: RunInput[],
+): Promise<Set<number>> {
   const created = `${start}..${end}`;
-  const runs = new Map<number, RunInput>();
+  const ids = new Set<number>();
   let total: number | undefined;
   for await (const page of client.pages<ApiRun>(`/repos/${repo.fullName}/actions/runs`, {
     itemsKey: "workflow_runs",
@@ -49,11 +50,12 @@ async function readWindow(
       const day = utcDay(item.created_at);
       if (!day) throw new Error(`Invalid workflow run creation date for ${created}.`);
       if (day < start || day > end) throw new Error(`Workflow run outside requested range ${created}.`);
-      runs.set(item.id, toRow(repo.id, item));
+      ids.add(item.id);
+      observations.push(toRow(repo.id, item));
     }
   }
-  if (runs.size === total) return [...runs.values()];
-  if (start === end || total === undefined || runs.size > total) {
+  if (ids.size === total) return ids;
+  if (start === end || total === undefined || ids.size > total) {
     throw new Error(`Incomplete workflow history for ${created}. Month not saved.`);
   }
 
@@ -61,12 +63,12 @@ async function readWindow(
   const middle = from + Math.floor((Date.parse(end) - from) / (2 * DAY)) * DAY;
   const leftEnd = new Date(middle).toISOString().slice(0, 10);
   const rightStart = new Date(middle + DAY).toISOString().slice(0, 10);
-  const newer = await readWindow(client, repo, rightStart, end, checkActive);
-  const older = await readWindow(client, repo, start, leftEnd, checkActive);
-  const combined = newer.concat(older);
-  const ids = new Set(combined.map((run) => run.id));
+  const newer = await readWindow(client, repo, rightStart, end, checkActive, observations);
+  const older = await readWindow(client, repo, start, leftEnd, checkActive, observations);
+  const combined = new Set([...newer, ...older]);
   // Equal totals can hide a run removed and replaced between requests.
-  if (ids.size !== total || combined.length !== total || [...runs.keys()].some((id) => !ids.has(id))) {
+  const missing = [...ids].some((id) => !combined.has(id));
+  if (combined.size !== total || newer.size + older.size !== total || missing) {
     throw new Error(`Workflow history changed during ${created}. Retry the month.`);
   }
   return combined;
@@ -97,14 +99,17 @@ export async function backfillRuns(
     checkActive();
     const month = end.slice(0, 7);
     const start = month === first ? created : `${month}-01`;
-    const runs = await readWindow(client, repo, start, end, checkActive);
+    // Count distinct IDs but let the store choose the freshest attempt across overlapping
+    // pages and split windows. A later page may contain an older observation.
+    const observations: RunInput[] = [];
+    const ids = await readWindow(client, repo, start, end, checkActive, observations);
     // Saving partial pages would make an interrupted month look complete on retry.
     store.transaction(() => {
       checkActive();
-      for (const run of runs) if (!store.hasRun(run)) store.putRun(run);
+      for (const run of observations) if (!store.hasRun(run)) store.putRun(run);
       store.setMeta(key, month);
     });
-    options.onMonth?.({ repo: repo.fullName, month, runs: runs.length });
+    options.onMonth?.({ repo: repo.fullName, month, runs: ids.size });
     end = previousDay(month);
   }
 }

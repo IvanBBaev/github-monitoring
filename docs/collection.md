@@ -132,6 +132,8 @@ A separate command, because it can cost thousands of requests:
   activity, so it does not end the walk.
 - Save each complete month and its marker in one transaction under the collection lock.
   The normal run page cap, unchanged-page shortcut and weekly marker do not apply.
+- Count each run ID once in monthly progress. Resolve repeated observations across pages
+  and split windows with the same attempt and update rules as regular collection.
 - If the distinct run IDs fall short of `total_count` after the last page, retry with
   shorter UTC date ranges. If a single day is still incomplete, the counts change or
   any previously seen ID disappears from the split results, report the error and

@@ -35,7 +35,9 @@ node dist/cli.js repos untrack owner/name
 
 `node dist/cli.js --help` lists every option and exit code.
 
-`doctor` checks the Node version, SQLite schema version, required tables and columns offline.
+`doctor` checks the Node version, SQLite schema version, required tables, columns and
+unique keys used for upserts offline. A table restored without its key can reject the
+next collection or accumulate duplicate rows.
 It opens the selected store read-only and never creates a missing database or runs migrations.
 Use `doctor --db path/to/data.db --json` for structured diagnostics. Exit code 1 means a local
 check failed. Token, account, permission and rate-limit checks are still planned.

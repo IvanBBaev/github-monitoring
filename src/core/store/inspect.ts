@@ -1,6 +1,16 @@
 import { exportFields, exportTables } from "./export.js";
 import { MIGRATIONS } from "./migrations.js";
 
+// ON CONFLICT needs a matching key. INSERT OR REPLACE silently appends without one.
+const upsertKeys = new Map<string, string[]>([
+  ["meta", ["key"]],
+  ["http_cache", ["url"]],
+  ["repos", ["id"]],
+  ["repo_snapshots", ["repo_id", "day"]],
+  ["traffic_daily", ["repo_id", "day"]],
+  ["workflow_runs", ["id"]],
+]);
+
 export interface StoreInspection {
   schema: number | null;
   expected: number;
@@ -43,12 +53,29 @@ export function inspectStore(path: string): StoreInspection {
       }
       // Check the columns of the declared schema before suggesting a migration.
       // SQLite matches ASCII identifiers case-insensitively. Report only known names.
-      const columns = db.prepare("SELECT lower(name) AS name FROM pragma_table_info(?)");
+      const columns = db.prepare("SELECT lower(name) AS name, pk FROM pragma_table_info(?)");
+      const indexes = db.prepare('SELECT name FROM pragma_index_list(?) WHERE "unique" = 1 AND partial = 0');
+      const indexed = db.prepare("SELECT lower(name) AS name FROM pragma_index_info(?)");
       for (const [table, fields] of required) {
-        const found = new Set(columns.all(table).map((row) => row["name"]));
+        const info = columns.all(table);
+        const found = new Set(info.map((row) => row["name"]));
         const missing = fields.find((field) => !found.has(field));
         if (missing) {
           const fix = `Missing column ${table}.${missing}. Check --db or restore a complete backup.`;
+          return { schema, expected, fix };
+        }
+        const key = upsertKeys.get(table);
+        if (!key) continue;
+        // An INTEGER PRIMARY KEY can alias the rowid and have no separate index.
+        const matches = (cols: unknown[]) => cols.length === key.length && key.every((k) => cols.includes(k));
+        const primary = info.flatMap((row) => (row["pk"] ? [row["name"]] : []));
+        if (matches(primary)) continue;
+        const unique = indexes.all(table).some((row) => {
+          const index = row["name"];
+          return typeof index === "string" && matches(indexed.all(index).map((item) => item["name"]));
+        });
+        if (!unique) {
+          const fix = `Missing unique key on ${table} (${key.join(", ")}). Check --db or restore a backup.`;
           return { schema, expected, fix };
         }
       }

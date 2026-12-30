@@ -1,4 +1,4 @@
-import type { Store } from "./store.js";
+import { runDaySql, type Store } from "./store.js";
 
 // Keep the exported schema stable and internal collection data out of the result.
 const tables = {
@@ -36,7 +36,7 @@ const tables = {
   workflow_runs: {
     columns:
       "id repo_id workflow_id name head_branch head_sha event status conclusion run_attempt created_at run_started_at updated_at html_url",
-    date: "date(created_at)",
+    date: runDaySql,
     order: "julianday(created_at), repo_id, id",
   },
 };

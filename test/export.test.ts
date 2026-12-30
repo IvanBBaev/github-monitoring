@@ -272,6 +272,29 @@ test("the workflow date range for status uses UTC days across month boundaries",
   }
 });
 
+test("impossible run dates stay in raw exports and row counts but not UTC date ranges", async () => {
+  seed({
+    1: "2023-02-29T12:00:00Z",
+    2: "2024-03-01T00:15:00+01:00",
+    3: "2024-04-31T23:00:00Z",
+  });
+  const store = new Store(db);
+  try {
+    const counts = store.counts();
+    assert.equal(counts.runs, 3);
+    assert.equal(counts.firstRunDay, day);
+    assert.equal(counts.lastRunDay, day);
+  } finally {
+    store.close();
+  }
+  const dated = await cli("workflow_runs", "--json", "--since", "2023-01-01");
+  const rows = JSON.parse(dated.out) as { id: number }[];
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.id, 2);
+  const raw = await cli("workflow_runs", "--json");
+  assert.equal((JSON.parse(raw.out) as unknown[]).length, 3);
+});
+
 test("runs use creation time, include in-flight attempts and sort ties by id", async () => {
   seed();
   const result = await cli("workflow_runs", "--json", "--since", day);

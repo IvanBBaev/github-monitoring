@@ -176,3 +176,14 @@ test("percentiles need ten valid durations and ignore missing or negative interv
   assert.equal(summary(rows.slice(0, -1)).durationMs, null);
   assert.deepEqual(summary(rows).durationMs, { p25: 3250, median: 5500, p75: 7750, p95: 9550 });
 });
+
+test("impossible interval dates leave the completed count intact but cannot unlock percentiles", () => {
+  const rows = Array.from({ length: 9 }, (_, i) => run(i));
+  rows.push(
+    run(10, { runStartedAt: "2026-02-29T10:00:00Z" }),
+    run(11, { runStartedAt: "2026-02-28T10:00:00Z", updatedAt: "2026-02-29T10:00:00Z" }),
+  );
+  const totals = ciReport(rows, [repo], "30d", "repo", now).groups[0]!.totals;
+  assert.equal(totals.completed, 11);
+  assert.equal(totals.durationMs, null);
+});

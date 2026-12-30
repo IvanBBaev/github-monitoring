@@ -462,6 +462,22 @@ test("overview rejects CI-only options before store creation and renders an empt
   assert.equal(absent.out, "");
 });
 
+test("an impossible run date cannot clear a real default-branch failure in CI or overview", async () => {
+  const failure = run(1, 1, { createdAt: "2024-02-29T23:30:00-01:00", conclusion: "failure" });
+  seed(failure, run(2, 1, { createdAt: "2025-02-29T00:30:00+01:00" }));
+
+  const ci = await cli("report", "ci", "--range=all", "--json");
+  assert.equal(ci.code, 1);
+  const report = JSON.parse(ci.out) as ReturnType<typeof ciReport>;
+  assert.equal(report.groups[0]?.totals.completed, 1);
+  assert.equal(report.red[0]?.since, failure.createdAt);
+  assert.equal(report.red[0]?.url, failure.htmlUrl);
+
+  const overview = await cli("report", "overview", "--csv");
+  assert.equal(overview.code, 0);
+  assert.match(overview.out, /me\/App,red,1,/);
+});
+
 test("overview orders equivalent UTC timestamp formats by instant before id", async () => {
   seed(
     run(10, 2, { createdAt: "2025-02-01T04:00:00Z", conclusion: "failure" }),

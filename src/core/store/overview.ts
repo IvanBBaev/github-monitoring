@@ -1,4 +1,4 @@
-import type { Store } from "./store.js";
+import { runDaySql, type Store } from "./store.js";
 
 export interface OverviewRow {
   repoId: number;
@@ -26,6 +26,7 @@ export function overviewRows(store: Store, ids: number[], from: string | null, n
            ORDER BY (status = 'completed') DESC, julianday(r.created_at) DESC, r.id DESC) AS finished
        FROM workflow_runs AS r JOIN selected AS s ON r.repo_id = s.id
        WHERE r.head_branch = s.default_branch AND julianday(created_at) <= julianday(?)
+         AND ${runDaySql} IS NOT NULL
      ), workflows AS (
        SELECT repo_id, workflow_id,
          MAX(CASE WHEN newest = 1 THEN status END) AS latestStatus,

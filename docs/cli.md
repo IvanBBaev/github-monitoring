@@ -68,7 +68,7 @@ Without a token: exit 1 with
 
 No network. Shows the store path, the account, repositories tracked of total, row counts and
 date range per area, the last collection (time, outcome, requests, problems) and the rate
-limit seen then. The traffic count includes all stored rows. Only valid calendar days
+limit seen then. Traffic and workflow counts include all stored rows. Only valid calendar days
 contribute to the displayed range. If no day is valid, the range is omitted.
 
 ```
@@ -139,6 +139,8 @@ Use `--order desc` for the largest or most recent values first. Ties use reposit
 name in ascending order. Missing observations always appear last. All formats use the same order.
 The last column of the overview table, `Red workflows`, counts default-branch workflows
 whose last completed run failed. A queued retry leaves this count unchanged until it finishes.
+CI and overview ignore runs with impossible creation dates, such as 29 February in a
+non-leap year. Invalid start or update dates exclude a run from duration statistics only.
 
 The CI table shows the number of completed runs for each event seen in a group.
 UTF-8 terminals also show an activity trend for each event, scaled to its own peak.
@@ -155,7 +157,8 @@ the exact counts per bucket.
 github-monitoring export <table> [--format csv|json] [--since <day>] [--repo ...]
 ```
 
-Raw rows of one table, for spreadsheets and other tools.
+Raw rows of one table, for spreadsheets and other tools. A workflow export with
+`--since` skips impossible creation dates. Omit the date filter to inspect every row.
 
 ### `doctor` (M2)
 

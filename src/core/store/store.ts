@@ -101,6 +101,11 @@ export interface StoreCounts {
 
 type Row = Record<string, unknown>;
 
+// Check the written calendar date before applying its UTC offset. SQLite's
+// date() alone can silently turn a non-leap February 29 into March 1.
+export const runDaySql = `CASE WHEN substr(created_at, 1, 10) = date(substr(created_at, 1, 10), '+0 days')
+  THEN date(created_at) END`;
+
 export class Store implements HttpCache {
   readonly #db: DatabaseSync;
 
@@ -516,7 +521,7 @@ export class Store implements HttpCache {
        )`,
     );
     const runs = one(
-      `SELECT COUNT(*) AS n, MIN(date(created_at)) AS first, MAX(date(created_at)) AS last
+      `SELECT COUNT(*) AS n, MIN(${runDaySql}) AS first, MAX(${runDaySql}) AS last
        FROM workflow_runs`,
     );
     return {

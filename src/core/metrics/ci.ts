@@ -1,3 +1,4 @@
+import { utcDay } from "../collect/utc-day.js";
 import type { RepoRow, RunInput } from "../store/store.js";
 import { next, reportWindow, startOf, type ReportRange } from "./range.js";
 
@@ -10,11 +11,16 @@ export function isFailure(conclusion: string | null): boolean {
 }
 const events = new Set(["push", "pull_request", "schedule", "workflow_dispatch"]);
 
+// Date.parse alone silently rolls a non-leap February 29 into March.
+function runTime(value: string): number {
+  return utcDay(value) === undefined ? NaN : Date.parse(value);
+}
+
 function durations(rows: Point[]) {
   const ms: number[] = [];
   for (const { run } of rows) {
     if (!run.runStartedAt) continue;
-    const elapsed = Date.parse(run.updatedAt) - Date.parse(run.runStartedAt);
+    const elapsed = runTime(run.updatedAt) - runTime(run.runStartedAt);
     if (Number.isFinite(elapsed) && elapsed >= 0) ms.push(elapsed);
   }
   if (ms.length < 10) return null;
@@ -115,7 +121,7 @@ export function ciReport(
   for (const run of runs) {
     const repo = repoById.get(run.repoId);
     if (!repo || run.status !== "completed") continue;
-    const timestamp = Date.parse(run.createdAt);
+    const timestamp = runTime(run.createdAt);
     if (Number.isFinite(timestamp) && timestamp <= cutoff) points.push({ run, repo, timestamp });
   }
   points.sort((a, b) => a.timestamp - b.timestamp || a.run.id - b.run.id);

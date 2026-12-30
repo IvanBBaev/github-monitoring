@@ -39,7 +39,8 @@ Required behaviour:
 | URL | `baseUrl` + `path` by string concatenation (so a GitHub Enterprise root such as `/api/v3` survives); an absolute URL is used as given; `undefined` query values are dropped |
 | Pagination | `pages` requests `per_page=100` and follows the `Link` header's `rel="next"` URL. It is a generator so a caller can stop early and not pay for later pages |
 | Wrapped lists | `itemsKey` unwraps lists such as `{ workflow_runs: [...] }`. A response that is not a list is an error |
-| Conditional requests | For a GET with a cache entry send `If-None-Match`. On `304` return the cached body **and the cached next-page URL**. On `200` with an `ETag` store body, ETag and next-page URL. A `304` does not count against the rate limit |
+| Conditional requests | For a GET with a cache entry send `If-None-Match`. On `304` use the cached body and follow the response's `Link` header when present, otherwise the cached next-page URL. On `200` with an `ETag` store body, ETag and next-page URL. A `304` does not count against the rate limit |
+| Repository listing | A `304` without `Link` on a full final page of `/user/repos` cannot confirm the end of the list. Request the next page under the same cache, rate limit and request budget before accepting the listing |
 | Rate limit, reading | After every response read `x-ratelimit-limit`, `-remaining`, `-reset` into `client.rateLimit` |
 | Rate limit, reserve | Before sending: if `remaining <= reserve` and the reset time is in the future, throw `RateLimitError` without sending. The reserve leaves room for the user's other tools on the same token |
 | Rate limit, refusal | A `403` or `429` with `x-ratelimit-remaining: 0`, or with a `Retry-After` header (secondary limit), is a `RateLimitError` carrying the time to retry at |

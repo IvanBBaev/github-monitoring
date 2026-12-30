@@ -665,6 +665,49 @@ test("a walk through runs that fails half-way leaves no hole behind", async () =
   assert.equal(store.counts().runs, 250);
 });
 
+test("a cached full page cannot hide a new last repository or bypass the request budget", async () => {
+  github.repos = Array.from({ length: 100 }, (_, i) => ({ id: i + 1, full_name: `me/r${i + 1}` }));
+  assert.equal((await run({ areas: [] })).repos, 100);
+  const saved = store.listRepos();
+  github.repos.push({ id: 101, full_name: "me/z" });
+  const client = new GitHubClient({
+    token: "test-token",
+    baseUrl: github.url,
+    cache: store,
+    requestBudget: 2,
+  });
+  const options = { areas: [], now: () => new Date("2026-12-31T08:00:00Z") };
+  const cut = await collect(client, store, { source: "cli", ...options });
+  assert.equal(cut.budgetReached, true);
+  assert.equal(cut.requests, 2);
+  assert.equal(cut.notModified, 2);
+  assert.deepEqual(store.listRepos(), saved);
+  assert.equal(store.counts().snapshots, 100);
+
+  github.log = [];
+  const grown = await run(options);
+  assert.deepEqual(grown.errors, []);
+  assert.equal(grown.repos, 101);
+  assert.equal(grown.notModified, 2);
+  assert.equal(github.requestsTo("&page=2"), 1);
+  assert.equal(store.counts().snapshots, 201);
+  const unchanged = await run(options);
+  assert.equal(unchanged.notModified, 3);
+  assert.equal(unchanged.requests, 3);
+});
+
+test("an empty page behind a cached next link hides the missing repo but keeps its history", async () => {
+  github.repos = Array.from({ length: 101 }, (_, i) => ({ id: i + 1, full_name: `me/r${i + 1}` }));
+  assert.equal((await run({ areas: [] })).repos, 101);
+  github.repos.pop();
+  const smaller = await run({ areas: [] });
+  assert.deepEqual(smaller.errors, []);
+  assert.equal(smaller.notModified, 2);
+  assert.equal(smaller.repos, 100);
+  assert.equal(store.listRepos().find((repo) => repo.id === 101)?.gone, true);
+  assert.equal(store.counts().snapshots, 101);
+});
+
 test("a repository list that fails half-way marks nothing as gone and stops the collection", async () => {
   github.repos = Array.from({ length: 150 }, (_, index) => ({ id: index + 1, full_name: `me/r${index}` }));
   await run({ areas: [] });

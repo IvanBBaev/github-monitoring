@@ -69,6 +69,66 @@ test("an unchanged response is served from the cache and costs no rate limit", a
   assert.equal(github.remaining, remainingAfterFirst);
 });
 
+test("a current Link header on a 304 can retire the cached next page", async () => {
+  github.repos = manyRepos(3);
+  const api = client({ cache: memoryCache() });
+  const read = async () => {
+    const all = [];
+    for await (const page of api.pages("/user/repos", { query: { per_page: 2 } })) all.push(...page);
+    return all;
+  };
+  assert.equal((await read()).length, 3);
+  github.failures.set("/user/repos", {
+    status: 304,
+    body: "",
+    headers: { link: `<${github.url}/user/repos?per_page=2>; rel="first"` },
+  });
+  assert.equal((await read()).length, 2);
+  assert.equal(api.requests, 3);
+  assert.equal(api.notModified, 1);
+});
+
+test("a 304 keeps commas in the next URL and still enforces the request budget and origin", async () => {
+  const first = `${github.url}/user/repos?per_page=2`;
+  const path = "/user/repos?per_page=2&affiliation=owner,collaborator,organization_member&page=2";
+  const read = (next: string, requestBudget: number) => {
+    const sent: string[] = [];
+    const cache = memoryCache();
+    const body = JSON.stringify(manyRepos(2));
+    cache.putCached(first, { etag: '"first"', body, next: `${first}&page=2` });
+    const link = `<${first}>; rel="first", <${next}>; rel="next", <${next}>; rel="last"`;
+    const api = client({
+      cache,
+      requestBudget,
+      fetch: (url: string) => {
+        sent.push(url);
+        if (url !== first) return Promise.resolve(new Response('[{"id":3}]'));
+        return Promise.resolve(new Response(null, { status: 304, headers: { link } }));
+      },
+    });
+    const pages = api.pages<{ id: number }>("/user/repos", { query: { per_page: 2 } });
+    return { pages, sent, cache };
+  };
+
+  const next = github.url + path;
+  const full = read(next, 2);
+  const ids: number[] = [];
+  for await (const page of full.pages) ids.push(...page.map((repo) => repo.id));
+  assert.deepEqual(ids, [1, 2, 3]);
+  assert.deepEqual(full.sent, [first, next]);
+  assert.equal(full.cache.getCached(first)?.next, next);
+
+  const limited = read(next, 1);
+  await limited.pages.next();
+  await assert.rejects(limited.pages.next(), /Request budget reached/);
+  assert.deepEqual(limited.sent, [first]);
+
+  const foreign = read("https://other.example" + path, 2);
+  await foreign.pages.next();
+  await assert.rejects(foreign.pages.next(), /Refused to send the token/);
+  assert.deepEqual(foreign.sent, [first]);
+});
+
 test("an exhausted rate limit is reported as RateLimitError with the reset time", async () => {
   github.remaining = 0;
   await assert.rejects(client().get("/user/repos"), (error: unknown) => {

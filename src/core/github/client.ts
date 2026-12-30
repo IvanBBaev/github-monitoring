@@ -86,6 +86,8 @@ interface RawResponse {
   status: number;
   data: unknown;
   next: string | undefined;
+  /** A 304 without a Link header could be hiding a new page after the cached last one. */
+  unconfirmedEnd?: boolean;
 }
 
 const API_VERSION = "2022-11-28";
@@ -152,7 +154,8 @@ export class GitHubClient {
       }
       options.onTotalCount?.((response.data as Record<string, unknown>)["total_count"]);
       yield items as T[];
-      url = response.next;
+      const probe = path === "/user/repos" && response.unconfirmedEnd;
+      url = probe ? afterFullRepoPage(url, items.length) : response.next;
     }
   }
 
@@ -225,7 +228,15 @@ export class GitHubClient {
 
     if (response.status === 304 && cached) {
       this.notModified++;
-      return { status: 304, data: JSON.parse(cached.body) as unknown, next: cached.next };
+      const link = response.headers.get("link");
+      const next = link === null ? cached.next : nextLink(link);
+      if (next !== cached.next) this.#cache?.putCached(url, { ...cached, next });
+      return {
+        status: 304,
+        data: JSON.parse(cached.body) as unknown,
+        next,
+        unconfirmedEnd: link === null && next === undefined,
+      };
     }
 
     const text = await response.text();
@@ -259,13 +270,21 @@ export class GitHubClient {
   }
 }
 
+// /user/repos has page numbers but no total_count. Appending a repository after
+// a full last page changes neither the cached body nor necessarily its ETag.
+function afterFullRepoPage(url: string, count: number): string | undefined {
+  const next = new URL(url);
+  if (count === 0 || count !== Number(next.searchParams.get("per_page"))) return undefined;
+  const page = Number(next.searchParams.get("page") ?? 1);
+  if (!Number.isSafeInteger(page) || page < 1) throw new Error("Invalid repository page number.");
+  next.searchParams.set("page", String(page + 1));
+  return next.toString();
+}
+
 function nextLink(header: string | null): string | undefined {
   if (header === null) return undefined;
-  for (const part of header.split(",")) {
-    const match = /<([^>]+)>\s*;\s*rel="next"/.exec(part);
-    if (match) return match[1];
-  }
-  return undefined;
+  // A comma inside <...> belongs to the URL, e.g. a list of affiliations.
+  return /(?:^|,)\s*<([^<>]+)>\s*;\s*rel="next"/.exec(header)?.[1];
 }
 
 function messageOf(text: string): string {

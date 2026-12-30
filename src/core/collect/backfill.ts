@@ -2,6 +2,7 @@ import type { GitHubClient } from "../github/client.js";
 import type { ApiRun } from "../github/types.js";
 import type { RepoRow, RunInput, Store } from "../store/store.js";
 import { toRow } from "./runs.js";
+import { utcDay } from "./utc-day.js";
 
 const DAY = 86_400_000;
 
@@ -17,17 +18,6 @@ export function validMonth(value: string): boolean {
 
 function previousDay(month: string): string {
   return new Date(Date.parse(`${month}-01`) - DAY).toISOString().slice(0, 10);
-}
-
-function utcDay(value: string | undefined): string | undefined {
-  const timestamp = /^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/;
-  if (!value || !timestamp.test(value)) return undefined;
-  const instant = Date.parse(value);
-  if (!Number.isFinite(instant)) return undefined;
-  // Validate the written calendar date before converting an offset across midnight.
-  const day = value.slice(0, 10);
-  if (new Date(day).toISOString().slice(0, 10) !== day) return undefined;
-  return new Date(instant).toISOString().slice(0, 10);
 }
 
 /** A filtered list can end before total_count. Retry shorter, disjoint UTC windows. */

@@ -232,6 +232,45 @@ test("traffic is not requested for a repository without push access", async () =
   assert.equal(github.requestsTo("/repos/me/app/traffic"), 4);
 });
 
+test("views and clones use the same UTC day across opposite timestamp offsets", async () => {
+  const repo = github.repos[0]!;
+  repo.views = [{ timestamp: "2026-12-29T00:30:00+02:00", count: 10, uniques: 4 }];
+  repo.clones = [{ timestamp: "2026-12-27T23:30:00-01:00", count: 2, uniques: 1 }];
+  assert.deepEqual((await run({ areas: ["traffic"] })).errors, []);
+  const { daily } = store.trafficRows([1], "2026-12-27", "2026-12-29");
+  assert.deepEqual(daily, [
+    { repoId: 1, day: "2026-12-27", views: 0, viewUniques: 0, clones: 0, cloneUniques: 0 },
+    { repoId: 1, day: "2026-12-28", views: 10, viewUniques: 4, clones: 2, cloneUniques: 1 },
+    { repoId: 1, day: "2026-12-29", views: 0, viewUniques: 0, clones: 0, cloneUniques: 0 },
+  ]);
+});
+
+test("invalid or duplicate UTC days in clones preserve the entire previous traffic snapshot", async () => {
+  const options = { areas: ["traffic"] };
+  assert.deepEqual((await run(options)).errors, []);
+  const saved = () => store.trafficRows([1], "", "2026-12-31");
+  const before = saved();
+  const repo = github.repos[0]!;
+  repo.views = [{ timestamp: "2026-12-29T00:00:00Z", count: 99, uniques: 12 }];
+  repo.paths = [];
+  for (const timestamp of [
+    "2026-02-30T00:00:00Z",
+    "0000-01-01T00:00:00+01:00",
+    "9999-12-31T23:59:59-01:00",
+    "2026-12-28T23:00:00-01:00",
+  ]) {
+    repo.clones = [
+      { timestamp: "2026-12-29T00:00:00Z", count: 8, uniques: 4 },
+      { timestamp, count: 6, uniques: 2 },
+    ];
+    const result = await run({ ...options, now: () => new Date("2026-12-31T08:00:00Z") });
+    assert.equal(result.errors.length, 1);
+    assert.equal(result.errors[0]?.area, "traffic");
+    assert.match(result.errors[0]?.message ?? "", /Invalid traffic timestamp|Duplicate UTC day/);
+    assert.deepEqual(saved(), before);
+  }
+});
+
 test("successful traffic collection records the snapshot day even with no ranked rows", async () => {
   github.repos[0]!.referrers = [];
   github.repos[0]!.paths = [];

@@ -1,9 +1,21 @@
 import type { GitHubClient } from "../github/client.js";
 import type { ApiPath, ApiReferrer, ApiTrafficDay } from "../github/types.js";
-import type { RepoRow, Store } from "../store/store.js";
+import type { RepoRow, Store, TrafficCount } from "../store/store.js";
+import { utcDay } from "./utc-day.js";
 
 /** GitHub keeps traffic this many days, today included. */
 const WINDOW_DAYS = 14;
+
+function daily(rows: ApiTrafficDay[]): TrafficCount[] {
+  const seen = new Set<string>();
+  return rows.map(({ timestamp, count, uniques }) => {
+    const day = utcDay(timestamp);
+    if (!day) throw new Error("Invalid traffic timestamp.");
+    if (seen.has(day)) throw new Error("Duplicate UTC day in traffic response.");
+    seen.add(day);
+    return { day, count, uniques };
+  });
+}
 
 export async function collectTraffic(
   client: GitHubClient,
@@ -21,8 +33,6 @@ export async function collectTraffic(
   checkActive();
   const paths = await client.get<ApiPath[]>(`${base}/popular/paths`);
 
-  const daily = (rows: ApiTrafficDay[]) =>
-    rows.map((row) => ({ day: row.timestamp.slice(0, 10), count: row.count, uniques: row.uniques }));
   store.transaction(() => {
     checkActive();
     store.putViews(repo.id, daily(views.views));

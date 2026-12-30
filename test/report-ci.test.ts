@@ -275,6 +275,40 @@ test("overview orders red default branches first and keeps a failing conclusion 
   assert.equal(report.repositories[1]?.views, null);
 });
 
+test("the overview table shows the default-branch workflow count used by --sort red", async () => {
+  seed(
+    run(1, 2, { repoId: 2, conclusion: "failure" }),
+    run(2, 1, { repoId: 2, workflowId: 11, conclusion: "timed_out" }),
+    run(3, 1, { repoId: 2, status: "queued", conclusion: null }),
+    run(4, 1, { headBranch: "topic", conclusion: "failure" }),
+  );
+  const result = await cli(
+    "report",
+    "overview",
+    "--repo",
+    "me/App",
+    "--repo",
+    "me/other",
+    "--sort",
+    "red",
+    "--order",
+    "desc",
+  );
+  assert.equal(result.code, 0);
+  const [header, ...rows] = result.out
+    .split("\n")
+    .slice(1)
+    .map((line) => line.split("\t"));
+  assert.equal(header?.at(-1), "Red workflows");
+  assert.deepEqual(
+    rows.map((row) => [row[0], row.at(-1)]),
+    [
+      ["me/other", "2"],
+      ["me/App", "0"],
+    ],
+  );
+});
+
 test("overview matches CI on tied run times and does not treat cancelled results as a success", async () => {
   seed(run(5, 2, { conclusion: "failure" }), run(6, 2), run(7, 2, { repoId: 2, conclusion: "cancelled" }));
   const result = await cli("report", "overview", "--csv");

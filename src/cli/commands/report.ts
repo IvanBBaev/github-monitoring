@@ -364,7 +364,7 @@ function writeOverview(io: Io, report: ReturnType<typeof overviewReport>, csv: b
     io.out("No repositories selected.");
     return;
   }
-  io.out("Repository\tCI\tLast push\tIssues + pull requests\tStars\tChange\tViews\tSnapshot");
+  io.out("Repository\tCI\tLast push\tIssues + pull requests\tStars\tChange\tViews\tSnapshot\tRed workflows");
   for (const repo of report.repositories) {
     const delta = repo.starChange;
     io.out(
@@ -377,6 +377,7 @@ function writeOverview(io: Io, report: ReturnType<typeof overviewReport>, csv: b
         delta === null ? "-" : delta > 0 ? `+${delta}` : delta,
         repo.views ?? "-",
         repo.snapshotDay ?? "-",
+        repo.redWorkflows,
       ].join("\t"),
     );
   }

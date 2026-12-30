@@ -137,6 +137,8 @@ count), `pushed` (last push instant), `issues` (including pull requests), `stars
 `change` (star change), `views` or `snapshot`. The default is `--sort ci --order asc`.
 Use `--order desc` for the largest or most recent values first. Ties use repository
 name in ascending order. Missing observations always appear last. All formats use the same order.
+The last column of the overview table, `Red workflows`, counts default-branch workflows
+whose last completed run failed. A queued retry leaves this count unchanged until it finishes.
 
 `report ci` exits 1 when any default-branch workflow is red, so it can gate a script;
 `--no-fail` turns that off.

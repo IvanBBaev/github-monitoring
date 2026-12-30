@@ -8,7 +8,7 @@ import { collectCommand, parseBackfill } from "./commands/collect.js";
 import { doctorCommand } from "./commands/doctor.js";
 import { exportCommand, parseExport } from "./commands/export.js";
 import { parseReport, reportCommand } from "./commands/report.js";
-import { reposCommand } from "./commands/repos.js";
+import { parseRepos, reposCommand } from "./commands/repos.js";
 import { statusCommand } from "./commands/status.js";
 import { EXIT, UsageError, type Io } from "./io.js";
 
@@ -134,6 +134,7 @@ async function run(argv: string[], io: Io): Promise<number> {
   const exportArgs = command === "export" ? parseExport(rest, values) : undefined;
   const backfill = command === "backfill" ? parseBackfill(rest, values) : undefined;
   const report = command === "report" ? parseReport(rest, values) : undefined;
+  const repos = command === "repos" ? parseRepos(rest, values.all ?? false) : undefined;
 
   const path = values.db ?? (io.env["GITHUB_MONITORING_DB"] || defaultStorePath());
   if (command === "doctor") return doctorCommand(path, io, values.json ?? false);
@@ -145,6 +146,7 @@ async function run(argv: string[], io: Io): Promise<number> {
     if (exportArgs) return exportCommand(store, io, exportArgs);
     if (backfill) return await collectCommand(store, io, backfill);
     if (report) return reportCommand(store, io, report);
+    if (repos) return reposCommand(store, repos, io, json);
     switch (command) {
       case "collect":
         return await collectCommand(store, io, {
@@ -156,7 +158,7 @@ async function run(argv: string[], io: Io): Promise<number> {
       case "status":
         return statusCommand(store, path, io, json);
       default:
-        return reposCommand(store, rest, values.all ?? false, io, json);
+        throw new UsageError(`Unknown command "${command}".`);
     }
   } finally {
     store.close();

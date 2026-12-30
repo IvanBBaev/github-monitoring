@@ -1,36 +1,48 @@
 import type { Store } from "../../core/store/store.js";
 import { EXIT, UsageError, type Io } from "../io.js";
 
-export function reposCommand(store: Store, args: string[], all: boolean, io: Io, json: boolean): number {
+type ReposRequest =
+  | { action: "list" }
+  | { action: "auto"; trackNew: boolean }
+  | { action: "track" | "untrack"; names: string[] | "all" };
+
+/** A usage error must not create or migrate a database. */
+export function parseRepos(args: string[], all: boolean): ReposRequest {
   const [action, ...names] = args;
   switch (action) {
     case undefined:
       if (all) throw new UsageError("--all goes with repos track or repos untrack.");
-      return list(store, io, json);
-    case "auto": {
-      const [value] = names;
-      if (all || names.length !== 1 || (value !== "on" && value !== "off")) {
+      return { action: "list" };
+    case "auto":
+      if (all || names.length !== 1 || (names[0] !== "on" && names[0] !== "off"))
         throw new UsageError("Use: repos auto on|off");
-      }
-      store.trackNew = value === "on";
-      io.out(`New repositories will start as ${store.trackNew ? "tracked" : "not tracked"}.`);
-      return EXIT.ok;
-    }
+      return { action, trackNew: names[0] === "on" };
     case "track":
     case "untrack": {
-      if (all === names.length > 0) {
+      if (all === names.length > 0)
         throw new UsageError(`Use: repos ${action} <owner/name>...   or   repos ${action} --all`);
-      }
-      const missing = store.setTracked(all ? "all" : names, action === "track");
-      const changed = names.length - missing.length;
-      const what = all ? "all repositories" : `${changed} ${changed === 1 ? "repository" : "repositories"}`;
-      io.out(`${action === "track" ? "Tracking" : "No longer tracking"} ${what}.`);
-      for (const name of missing) io.err(`Not found: ${name}`);
-      return missing.length > 0 ? EXIT.problems : EXIT.ok;
+      return { action, names: all ? "all" : names };
     }
     default:
       throw new UsageError(`Unknown repos action "${action}".`);
   }
+}
+
+export function reposCommand(store: Store, request: ReposRequest, io: Io, json: boolean): number {
+  if (request.action === "list") return list(store, io, json);
+  if (request.action === "auto") {
+    store.trackNew = request.trackNew;
+    io.out(`New repositories will start as ${store.trackNew ? "tracked" : "not tracked"}.`);
+    return EXIT.ok;
+  }
+  const { action, names } = request;
+  const missing = store.setTracked(names, action === "track");
+  const changed = names.length - missing.length;
+  const what =
+    names === "all" ? "all repositories" : `${changed} ${changed === 1 ? "repository" : "repositories"}`;
+  io.out(`${action === "track" ? "Tracking" : "No longer tracking"} ${what}.`);
+  for (const name of missing) io.err(`Not found: ${name}`);
+  return missing.length > 0 ? EXIT.problems : EXIT.ok;
 }
 
 function list(store: Store, io: Io, json: boolean): number {

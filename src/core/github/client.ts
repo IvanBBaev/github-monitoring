@@ -1,3 +1,5 @@
+import { rateObservations } from "./rate-observation.js";
+
 /** A response body kept so that the next request for the same URL can be conditional. */
 export interface CachedResponse {
   etag: string;
@@ -276,7 +278,11 @@ export class GitHubClient {
     if (remaining <= this.#reserve && (!this.#depleted || resetAt >= this.#depleted.resetAt)) {
       this.#depleted = { remaining, resetAt };
     }
-    if (limit !== undefined) this.rateLimit = { limit, remaining, resetAt };
+    // Keep the reserve above independent of whether status can show this snapshot.
+    if (limit !== undefined && remaining <= limit && resetAt.getUTCFullYear() <= 9999) {
+      this.rateLimit = { limit, remaining, resetAt };
+      rateObservations.getStore()?.set(this, this.rateLimit);
+    }
   }
 }
 

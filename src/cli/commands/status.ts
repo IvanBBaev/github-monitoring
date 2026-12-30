@@ -8,7 +8,7 @@ export function statusCommand(store: Store, path: string, io: Io, json: boolean)
     last: store.lastCollection(),
     login: store.getMeta("account_login"),
     host: store.getMeta("account_host")?.replace(/^api\./, ""),
-    rate: store.getMeta("rate_limit"),
+    rate: store.getMeta("rate_limit_stale") === "1" ? undefined : store.getMeta("rate_limit"),
   }));
   const limit = storedLimit(rate);
 

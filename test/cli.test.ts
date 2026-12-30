@@ -7,6 +7,8 @@ import { after, before, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { statusCommand } from "../src/cli/commands/status.js";
 import { main } from "../src/cli/main.js";
+import { collect } from "../src/core/collect/collect.js";
+import { GitHubClient } from "../src/core/github/client.js";
 import { CollectionLock } from "../src/core/store/lock.js";
 import { Store } from "../src/core/store/store.js";
 import { FakeGitHub } from "./fake-github/server.js";
@@ -123,6 +125,62 @@ test("status keeps the journal readable when the stored rate limit is damaged", 
     assert.match((await cli(["status"])).out, /Rate limit then: 0 of 5000 left/);
   } finally {
     writer.close();
+  }
+});
+
+test("status only attributes a quota observed during the latest collection", async () => {
+  const store = new Store(db);
+  const readRate = async () => {
+    const status = await cli(["status", "--json"]);
+    assert.equal(status.code, 0, status.err);
+    return (JSON.parse(status.out) as { rateLimit: unknown }).rateLimit;
+  };
+  const headers = {
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": "4200",
+    "x-ratelimit-reset": "1800000000",
+  };
+  let includeRate = true;
+  const during: unknown[] = [];
+  const client = new GitHubClient({
+    token: "test-token",
+    fetch: async (url) => {
+      const account = typeof url === "string" && url.endsWith("/user");
+      if (account) during.push(await readRate());
+      const data = account ? { id: 1, login: "example" } : [];
+      return new Response(JSON.stringify(data), { headers: includeRate ? headers : {} });
+    },
+  });
+  const run = (signal?: AbortSignal) => collect(client, store, { source: "cli", areas: ["repos"], signal });
+  try {
+    assert.deepEqual((await run()).errors, []);
+    const first = await readRate();
+    const resetAt = new Date(1_800_000_000_000).toISOString();
+    assert.deepEqual(first, { limit: 5000, remaining: 4200, resetAt });
+    const saved = store.getMeta("rate_limit");
+
+    const other = new CollectionLock(store);
+    assert.equal(other.take(), true);
+    assert.equal((await run()).skipped, "locked");
+    assert.deepEqual(await readRate(), first);
+    other.release();
+
+    includeRate = false;
+    assert.deepEqual((await run()).errors, []);
+    assert.equal(await readRate(), null);
+    assert.doesNotMatch((await cli(["status"])).out, /Rate limit then/);
+    assert.equal(store.getMeta("rate_limit"), saved);
+    assert.equal(client.rateLimit?.remaining, 4200);
+
+    includeRate = true;
+    assert.deepEqual((await run()).errors, []);
+    assert.deepEqual(await readRate(), first);
+    assert.equal((await run(AbortSignal.abort())).aborted, true);
+    assert.equal(store.lastCollection()?.finishedAt, null);
+    assert.equal(await readRate(), null);
+    assert.deepEqual(during, [null, null, null]);
+  } finally {
+    store.close();
   }
 });
 

@@ -800,12 +800,58 @@ test("a collector that wakes up after a takeover cannot start a newer journal en
   assert.equal(result.aborted, true);
   assert.equal(github.log.length, 0);
   assert.equal(store.lastCollection()?.source, "extension");
+  assert.equal(store.getMeta("rate_limit_stale"), undefined);
+});
+
+test("a late response on a shared client cannot supply the new lock owner's quota", async () => {
+  const account = JSON.stringify({ id: 1, login: "example" });
+  const headers = (remaining: number) => ({
+    "x-ratelimit-limit": "5000",
+    "x-ratelimit-remaining": String(remaining),
+    "x-ratelimit-reset": "1800000000",
+  });
+  const snapshot = (remaining: number) =>
+    JSON.stringify({ limit: 5000, remaining, resetAt: new Date(1_800_000_000_000).toISOString() });
+
+  for (const fresh of [false, true]) {
+    store.setMeta("rate_limit", snapshot(4500));
+    let release!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    const client: GitHubClient = new GitHubClient({
+      token: "test-token",
+      fetch: async () => {
+        calls++;
+        if (calls === 1) return pending;
+        if (calls === 2) return new Response(account, { headers: fresh ? headers(4200) : {} });
+        // The new owner is fetching /user/repos when the first /user response arrives.
+        release(new Response(account, { headers: headers(4300) }));
+        await previous;
+        return new Response("[]", { headers: fresh ? headers(5001) : {} });
+      },
+    });
+    const previous = collect(client, store, { source: "cli", now });
+    const lock = JSON.parse(store.getMeta("lock")!) as Record<string, unknown>;
+    store.setMeta("lock", JSON.stringify({ ...lock, heartbeatAt: "2000-01-01T00:00:00Z" }));
+    const current = await collect(client, store, { source: "extension", now });
+    assert.equal((await previous).aborted, true);
+    assert.deepEqual(current.errors, []);
+    assert.equal(current.aborted, false);
+    assert.equal(calls, 3);
+    assert.equal(client.rateLimit?.remaining, 4300);
+    assert.equal(store.getMeta("rate_limit"), snapshot(fresh ? 4200 : 4500));
+    assert.equal(store.getMeta("rate_limit_stale"), fresh ? undefined : "1");
+    assert.equal(store.lastCollection()?.source, "extension");
+  }
 });
 
 test("a takeover before the next area stops requests and preserves the new owner's metadata", async () => {
   const onProgress = () => {
     store.setMeta("lock", JSON.stringify({ owner: "replacement" }));
     store.setMeta("rate_limit", "replacement");
+    store.deleteMeta("rate_limit_stale");
   };
   const result = await run({ onProgress });
   assert.equal(result.aborted, true);
@@ -813,6 +859,7 @@ test("a takeover before the next area stops requests and preserves the new owner
   assert.match(result.errors[0]?.message ?? "", /took over/);
   assert.equal(github.requestsTo("/repos/me/app"), 0);
   assert.equal(store.getMeta("rate_limit"), "replacement");
+  assert.equal(store.getMeta("rate_limit_stale"), undefined);
   assert.equal(store.lastCollection()?.finishedAt, null);
 });
 

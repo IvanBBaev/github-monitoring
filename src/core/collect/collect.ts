@@ -1,4 +1,5 @@
-import { RateLimitError, RequestBudgetError, type GitHubClient } from "../github/client.js";
+import { RateLimitError, RequestBudgetError, type GitHubClient, type RateLimit } from "../github/client.js";
+import { rateObservations } from "../github/rate-observation.js";
 import { CollectionLock } from "../store/lock.js";
 import type { CollectionError, Store } from "../store/store.js";
 import { checkAccount } from "./account.js";
@@ -98,6 +99,7 @@ export async function collect(
     ? ["repos"]
     : ["repos", ...(options.areas ?? AREAS).filter((area) => area !== "repos")];
   const before = { requests: client.requests, notModified: client.notModified };
+  const observed = new WeakMap<GitHubClient, RateLimit>();
 
   const stopped = (): boolean => result.rateLimited || result.aborted || result.budgetReached === true;
   const checkActive = () => {
@@ -113,7 +115,7 @@ export async function collect(
     if (stopped()) return false;
     try {
       checkActive();
-      await work();
+      await rateObservations.run(observed, work);
       return true;
     } catch (error) {
       if (options.signal?.aborted) {
@@ -132,9 +134,14 @@ export async function collect(
 
   try {
     const journal = backfill ? ["repos", "backfill.runs"] : areas;
-    const collectionId = store.transaction(() =>
-      lock.isOwner() ? store.startCollection(stamp, options.source, journal) : undefined,
-    );
+    const collectionId = store.transaction(() => {
+      if (!lock.isOwner()) return undefined;
+      const id = store.startCollection(stamp, options.source, journal);
+      // Keep the last known quota, but never attribute it to a new journal row.
+      // A reader may see this row while collection is running or after a crash.
+      store.setMeta("rate_limit_stale", "1");
+      return id;
+    });
     if (collectionId === undefined) {
       result.aborted = true;
       return result;
@@ -195,9 +202,11 @@ export async function collect(
         return;
       }
       store.pruneCache(new Date(Date.now() - CACHE_DAYS * 86_400_000).toISOString());
-      if (client.rateLimit) {
-        const { limit, remaining, resetAt } = client.rateLimit;
+      const currentRate = observed.get(client);
+      if (currentRate) {
+        const { limit, remaining, resetAt } = currentRate;
         store.setMeta("rate_limit", JSON.stringify({ limit, remaining, resetAt: resetAt.toISOString() }));
+        store.deleteMeta("rate_limit_stale");
       }
       // An aborted collection keeps finished_at empty, which reads as "did not finish".
       if (!result.aborted) store.finishCollection(collectionId, now().toISOString(), result);

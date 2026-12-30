@@ -330,11 +330,13 @@ test("malformed headers cannot replace a serializable rate snapshot", async () =
   assert.deepEqual(api.rateLimit, expected);
   for (const [name, value] of [
     ["x-ratelimit-reset", "8640000000001"],
+    ["x-ratelimit-reset", "253402300800"],
     ["x-ratelimit-reset", "0"],
     ["x-ratelimit-remaining", "unknown"],
     ["x-ratelimit-remaining", "-1"],
     ["x-ratelimit-remaining", ""],
     ["x-ratelimit-remaining", "1.5"],
+    ["x-ratelimit-remaining", "5001"],
     ["x-ratelimit-limit", "9007199254740992"],
   ] as const) {
     headers.set(name, value);

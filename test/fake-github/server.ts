@@ -29,6 +29,7 @@ export interface FakeRepo {
   referrers?: { referrer: string; count: number; uniques: number }[];
   paths?: { path: string; title: string; count: number; uniques: number }[];
   runs?: FakeRun[];
+  workflows?: { id: number; name: string; path: string; state: string }[];
 }
 
 /** A local HTTP server that behaves like the parts of the GitHub REST API the tool uses. */
@@ -154,6 +155,8 @@ export class FakeGitHub {
         return { status: 200, body: repo.paths ?? [] };
       case "/stats/commit_activity":
         return { status: 200, body: [{ week: 1, total: 3, days: [0, 1, 2, 0, 0, 0, 0] }] };
+      case "/actions/workflows":
+        return { status: 200, list: repo.workflows ?? [], wrap: "workflows" };
       case "/actions/runs": {
         const runs = [...(repo.runs ?? [])].sort((a, b) => b.created_at.localeCompare(a.created_at));
         return { status: 200, list: runs.map((run) => apiRun(run)), wrap: "workflow_runs" };

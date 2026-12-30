@@ -42,6 +42,13 @@ export interface ApiPath {
   uniques: number;
 }
 
+export interface ApiWorkflow {
+  id: number;
+  name: string;
+  path: string;
+  state: string;
+}
+
 export interface ApiRun {
   id: number;
   workflow_id: number;

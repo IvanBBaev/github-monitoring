@@ -6,6 +6,7 @@ const PERMISSIONS: Record<string, string> = {
   repos: '"Metadata: read"',
   traffic: '"Administration: read"',
   runs: '"Actions: read"',
+  workflows: '"Actions: read"',
 };
 
 /** Turns a failure into a sentence that says what to do about it. */

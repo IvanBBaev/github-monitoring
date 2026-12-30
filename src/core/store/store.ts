@@ -378,19 +378,29 @@ export class Store implements HttpCache {
     for (const row of rows) statement.run(repoId, day, row.path, row.title, row.count, row.uniques);
   }
 
-  // --- Workflow runs --------------------------------------------------------
+  // --- Workflows and runs ---------------------------------------------------
+
+  /** Replace one complete listing, leaving historical runs and other repositories alone. */
+  putWorkflows(repoId: number, rows: { id: number; name: string; path: string; state: string }[]): void {
+    this.#db.prepare("DELETE FROM workflows WHERE repo_id = ?").run(repoId);
+    const insert = this.#db.prepare(
+      "INSERT INTO workflows (id, repo_id, name, path, state) VALUES (?, ?, ?, ?, ?)",
+    );
+    for (const row of rows) insert.run(row.id, repoId, row.name, row.path, row.state);
+  }
 
   /** Latest completed attempts for the selected repositories, including history before a report window. */
   completedRuns(repoIds: readonly number[]): RunInput[] {
     if (repoIds.length === 0) return [];
     return this.query(
-      `SELECT id, repo_id AS repoId, workflow_id AS workflowId, name, head_branch AS headBranch,
+      `SELECT r.id, r.repo_id AS repoId, workflow_id AS workflowId,
+              COALESCE(NULLIF(w.name, ''), r.name) AS name, head_branch AS headBranch,
               head_sha AS headSha, event, status, conclusion, run_attempt AS runAttempt,
               created_at AS createdAt, run_started_at AS runStartedAt, updated_at AS updatedAt,
               html_url AS htmlUrl
-         FROM workflow_runs
-        WHERE status = 'completed' AND repo_id IN (SELECT value FROM json_each(?))
-        ORDER BY repo_id, created_at, id`,
+         FROM workflow_runs AS r LEFT JOIN workflows AS w ON w.id = r.workflow_id AND w.repo_id = r.repo_id
+        WHERE status = 'completed' AND r.repo_id IN (SELECT value FROM json_each(?))
+        ORDER BY r.repo_id, created_at, r.id`,
       JSON.stringify(repoIds),
     ) as unknown as RunInput[];
   }

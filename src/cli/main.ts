@@ -14,8 +14,8 @@ import { EXIT, UsageError, type Io } from "./io.js";
 const HELP = `Usage: github-monitoring <command> [options]
 
 Commands:
-  collect                     Fetch repositories, traffic and workflow runs into the local store
-    --areas <list>              Only these areas: traffic, runs (comma-separated)
+  collect                     Fetch repositories, traffic, workflows and runs into the local store
+    --areas <list>              Only these areas: repos, traffic, runs, workflows (comma-separated)
     --repo <owner/name>         Only this repository; can be repeated
     --quiet                     Print problems only
   status                      Show what is stored and how the last collection went

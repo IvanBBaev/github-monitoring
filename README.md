@@ -33,6 +33,11 @@ node dist/cli.js repos untrack owner/name
 
 `node dist/cli.js --help` lists every option and exit code.
 
+`collect` refreshes the workflow list for each tracked repository. Use
+`collect --areas workflows --repo owner/name` to refresh just that list and the repository
+metadata. CI reports use the current workflow name when available and keep the recorded
+run name for removed workflows. A failed refresh leaves the previous list in place.
+
 ### Repository overview
 
 `report overview` lists tracked repositories with failing default branches first.

@@ -36,6 +36,26 @@ test("a new file gets the current schema, and reopening it keeps the data", () =
   second.close();
 });
 
+test("the workflows migration preserves existing run history in a schema 1 store", () => {
+  const path = join(directory, "schema-1.db");
+  const db = new DatabaseSync(path);
+  db.exec(MIGRATIONS[0]!);
+  db.exec(`PRAGMA user_version = 1;
+    INSERT INTO workflow_runs (id, repo_id, workflow_id, name, head_sha, event, status, run_attempt,
+      created_at, updated_at, html_url)
+    VALUES (45, 1, 21, 'Legacy', 'abc', 'push', 'completed', 1,
+      '2026-12-01T00:00:00Z', '2026-12-01T00:01:00Z', 'https://example.test/45');`);
+  db.close();
+  const store = new Store(path);
+  try {
+    assert.equal(store.version, MIGRATIONS.length);
+    assert.deepEqual(store.query("SELECT * FROM workflows"), []);
+    assert.equal(store.completedRuns([1])[0]?.name, "Legacy");
+  } finally {
+    store.close();
+  }
+});
+
 test("a store written by a newer version is refused", () => {
   const path = join(directory, "newer.db");
   const db = new DatabaseSync(path);

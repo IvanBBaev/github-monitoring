@@ -126,6 +126,76 @@ test("with auto-tracking off, a new repository waits for the user to pick it", a
   assert.equal(store.counts().snapshots, 0);
 });
 
+const workflow = (id: number) => ({
+  id,
+  name: `Workflow ${id}`,
+  path: `.github/workflows/${id}.yml`,
+  state: "active",
+});
+
+test("workflow refresh replaces only the selected list and keeps the original run names", async () => {
+  github.repos[0]!.workflows = [workflow(1), workflow(2)];
+  github.repos[1]!.workflows = [workflow(3)];
+  assert.deepEqual((await run()).errors, []);
+  assert.equal(store.completedRuns([1])[0]?.name, "Workflow 1");
+  assert.equal(store.completedRuns([2])[0]?.name, "CI", "a workflow name belongs to one repository");
+
+  const selected = { areas: ["workflows"], repos: ["me/app"] };
+  const renamed = { ...workflow(1), name: "Build", state: "disabled_manually" };
+  github.repos[0]!.workflows = [renamed];
+  assert.deepEqual((await run(selected)).errors, []);
+  assert.deepEqual(store.query("SELECT * FROM workflows ORDER BY id"), [
+    { repo_id: 1, ...renamed },
+    { repo_id: 2, ...workflow(3) },
+  ]);
+  assert.equal(store.completedRuns([1])[0]?.name, "Build");
+  github.repos[0]!.workflows = [];
+  assert.deepEqual((await run(selected)).errors, []);
+  assert.equal(store.completedRuns([1])[0]?.name, "CI");
+  assert.equal(store.counts().runs, 3);
+});
+
+test("a blocked second workflow page leaves the previous complete list until a retry", async () => {
+  const selected = { areas: ["workflows"], repos: ["me/app"] };
+  github.repos[0]!.workflows = [workflow(900)];
+  await run(selected);
+  github.repos[0]!.workflows = Array.from({ length: 101 }, (_, index) => workflow(index + 1));
+  github.remaining = 1; // account and repositories are cached, only the first page fits
+  const stopped = await run(selected, 0);
+  assert.equal(stopped.rateLimited, true);
+  assert.equal(stopped.errors[0]?.area, "workflows");
+  assert.deepEqual(store.query("SELECT id FROM workflows"), [{ id: 900 }]);
+
+  github.remaining = 5000;
+  assert.deepEqual((await run(selected)).errors, []);
+  const repeated = await run(selected);
+  assert.equal(repeated.notModified, repeated.requests);
+  const rows = store.query("SELECT COUNT(*) AS n, MAX(id) AS last FROM workflows");
+  assert.deepEqual(rows, [{ n: 101, last: 101 }]);
+});
+
+test("a workflow permission failure leaves other areas and read-only repositories available", async () => {
+  github.failures.set("/repos/me/app/actions/workflows", { status: 404, body: "{}" });
+  github.repos[1]!.workflows = [workflow(9)];
+  const result = await run();
+  assert.equal(result.errors.length, 1);
+  assert.equal(result.errors[0]?.area, "workflows");
+  assert.match(result.errors[0]?.message ?? "", /Actions: read/);
+  assert.deepEqual(store.query("SELECT repo_id FROM workflows"), [{ repo_id: 2 }]);
+  assert.equal(store.counts().runs, 3);
+});
+
+test("invalid or duplicate workflows cannot replace a good list", async () => {
+  const selected = { areas: ["workflows"], repos: ["me/app"] };
+  github.repos[0]!.workflows = [workflow(4)];
+  await run(selected);
+  for (const invalid of [workflow(0), workflow(1)]) {
+    github.repos[0]!.workflows = [workflow(1), invalid];
+    assert.equal((await run(selected)).errors[0]?.area, "workflows");
+    assert.deepEqual(store.query("SELECT id FROM workflows"), [{ id: 4 }]);
+  }
+});
+
 test("paging through runs stops at the first page with nothing new", async () => {
   const runs: FakeRun[] = Array.from({ length: 250 }, (_, index) => ({
     id: 1000 + index,

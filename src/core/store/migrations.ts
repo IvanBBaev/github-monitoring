@@ -100,4 +100,14 @@ export const MIGRATIONS: string[] = [
     errors TEXT
   );
   `,
+  `
+  CREATE TABLE workflows (
+    id INTEGER PRIMARY KEY,
+    repo_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    path TEXT NOT NULL,
+    state TEXT NOT NULL
+  );
+  CREATE INDEX workflows_repo ON workflows (repo_id);
+  `,
 ];

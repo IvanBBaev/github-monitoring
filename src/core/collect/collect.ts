@@ -6,9 +6,10 @@ import { explain } from "./explain.js";
 import { collectRepos } from "./repos.js";
 import { collectRuns } from "./runs.js";
 import { collectTraffic } from "./traffic.js";
+import { collectWorkflows } from "./workflows.js";
 
 /** The repository list is always read: every other area needs it. */
-export const AREAS = ["repos", "traffic", "runs"] as const;
+export const AREAS = ["repos", "traffic", "runs", "workflows"] as const;
 export type Area = (typeof AREAS)[number];
 
 const HEARTBEAT_MS = 30_000;
@@ -142,6 +143,9 @@ export async function collect(
           await attempt(repo.fullName, "runs", () =>
             collectRuns(client, store, repo, options.maxRunPages ?? 10),
           );
+        }
+        if (areas.includes("workflows")) {
+          await attempt(repo.fullName, "workflows", () => collectWorkflows(client, store, repo));
         }
         if (stopped()) break;
         result.collected++;

@@ -52,6 +52,16 @@ test("collect, then status reports what was stored", async () => {
   assert.match(status.out, /Last collection: .* — ok/);
 });
 
+test("collect --areas workflows reads only workflow lists for the selected repository", async () => {
+  github.log = [];
+  const collected = await cli(["collect", "--areas", "workflows", "--repo", "ME/App"]);
+  assert.equal(collected.code, 0, collected.err);
+  assert.equal(github.requestsTo("/repos/me/app/actions/workflows"), 1);
+  assert.equal(github.requestsTo("/repos/me/private-tool"), 0);
+  assert.equal(github.requestsTo("/actions/runs"), 0);
+  assert.equal(github.requestsTo("/traffic"), 0);
+});
+
 test("repos lists, untracks and tracks", async () => {
   await cli(["collect"]);
   const untracked = await cli(["repos", "untrack", "me/private-tool"]);

@@ -1,0 +1,444 @@
+import type { DatabaseSync } from "node:sqlite";
+import { gunzipSync, gzipSync } from "node:zlib";
+import type { CachedResponse, HttpCache } from "../github/client.js";
+import { MIGRATIONS } from "./migrations.js";
+
+export interface RepoInput {
+  id: number;
+  fullName: string;
+  private: boolean;
+  fork: boolean;
+  archived: boolean;
+  defaultBranch: string;
+  canPush: boolean;
+  canAdmin: boolean;
+  description: string | null;
+  homepage: string | null;
+  topics: string[];
+  pushedAt: string | null;
+}
+
+export interface RepoRow extends RepoInput {
+  tracked: boolean;
+  gone: boolean;
+}
+
+export interface Snapshot {
+  stars: number;
+  forks: number;
+  openIssues: number;
+  sizeKb: number;
+}
+
+export interface TrafficCount {
+  day: string;
+  count: number;
+  uniques: number;
+}
+
+export interface RunInput {
+  id: number;
+  repoId: number;
+  workflowId: number;
+  name: string | null;
+  headBranch: string | null;
+  headSha: string;
+  event: string;
+  status: string | null;
+  conclusion: string | null;
+  runAttempt: number;
+  createdAt: string;
+  runStartedAt: string | null;
+  updatedAt: string;
+  htmlUrl: string;
+}
+
+export interface CollectionError {
+  repo: string;
+  area: string;
+  message: string;
+}
+
+export interface CollectionRow {
+  source: string;
+  areas: string[];
+  startedAt: string;
+  finishedAt: string | null;
+  requests: number | null;
+  notModified: number | null;
+  rateLimited: boolean;
+  errors: CollectionError[];
+}
+
+export interface StoreCounts {
+  repos: number;
+  tracked: number;
+  snapshots: number;
+  trafficDays: number;
+  firstTrafficDay: string | null;
+  lastTrafficDay: string | null;
+  runs: number;
+  firstRunDay: string | null;
+  lastRunDay: string | null;
+}
+
+type Row = Record<string, unknown>;
+
+export class Store implements HttpCache {
+  readonly #db: DatabaseSync;
+
+  /** `path` is a file, or `:memory:` for a store that lives only as long as the process. */
+  constructor(path: string) {
+    // Loaded here and not by an import, so that the entry point can silence the "experimental"
+    // notice first. A static import would run before any code of the bundle.
+    const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+    this.#db = new DatabaseSync(path);
+    try {
+      this.#db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;");
+      this.#migrate();
+    } catch (error) {
+      this.#db.close();
+      throw error;
+    }
+  }
+
+  close(): void {
+    this.#db.close();
+  }
+
+  get version(): number {
+    return (this.#db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+  }
+
+  #migrate(): void {
+    if (this.version > MIGRATIONS.length) {
+      throw new Error(
+        `The store was written by a newer version of github-monitoring ` +
+          `(schema ${this.version}, this version knows ${MIGRATIONS.length}). Update the tool.`,
+      );
+    }
+    while (this.version < MIGRATIONS.length) {
+      this.transaction(() => {
+        // Read again under the write lock: another process may have migrated in the meantime.
+        const version = this.version;
+        const sql = MIGRATIONS[version];
+        if (sql === undefined) return;
+        this.#db.exec(sql);
+        this.#db.exec(`PRAGMA user_version = ${version + 1}`);
+      });
+    }
+  }
+
+  /** IMMEDIATE: every transaction here writes, and two readers cannot both upgrade to a writer. */
+  transaction<T>(work: () => T): T {
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = work();
+      this.#db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  // --- HTTP cache -----------------------------------------------------------
+
+  getCached(url: string): CachedResponse | undefined {
+    const row = this.#db.prepare("SELECT etag, body, next FROM http_cache WHERE url = ?").get(url) as
+      { etag: string; body: Uint8Array; next: string | null } | undefined;
+    if (!row) return undefined;
+    this.#db.prepare("UPDATE http_cache SET used_at = ? WHERE url = ?").run(new Date().toISOString(), url);
+    return { etag: row.etag, body: gunzipSync(row.body).toString("utf8"), next: row.next ?? undefined };
+  }
+
+  putCached(url: string, entry: CachedResponse): void {
+    this.#db
+      .prepare("INSERT OR REPLACE INTO http_cache (url, etag, body, next, used_at) VALUES (?, ?, ?, ?, ?)")
+      .run(url, entry.etag, gzipSync(entry.body), entry.next ?? null, new Date().toISOString());
+  }
+
+  /** Drops cached responses not asked for since `before`. Returns how many. */
+  pruneCache(before: string): number {
+    return Number(this.#db.prepare("DELETE FROM http_cache WHERE used_at < ?").run(before).changes);
+  }
+
+  // --- Settings -------------------------------------------------------------
+
+  getMeta(key: string): string | undefined {
+    const row = this.#db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as
+      { value: string } | undefined;
+    return row?.value;
+  }
+
+  deleteMeta(key: string): void {
+    this.#db.prepare("DELETE FROM meta WHERE key = ?").run(key);
+  }
+
+  setMeta(key: string, value: string): void {
+    this.#db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(key, value);
+  }
+
+  /** Whether a repository seen for the first time starts as tracked. On unless switched off. */
+  get trackNew(): boolean {
+    return this.getMeta("track_new") !== "0";
+  }
+
+  set trackNew(value: boolean) {
+    this.setMeta("track_new", value ? "1" : "0");
+  }
+
+  // --- Repositories ---------------------------------------------------------
+
+  /** Inserts or refreshes a repository. The user's tracked choice is never overwritten. */
+  upsertRepo(repo: RepoInput, seenAt: string): void {
+    this.#db
+      .prepare(
+        `INSERT INTO repos (id, full_name, private, fork, archived, default_branch, can_push, can_admin,
+           description, homepage, topics, pushed_at, tracked, seen_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET
+           full_name = excluded.full_name, private = excluded.private, fork = excluded.fork,
+           archived = excluded.archived, default_branch = excluded.default_branch,
+           can_push = excluded.can_push, can_admin = excluded.can_admin,
+           description = excluded.description, homepage = excluded.homepage, topics = excluded.topics,
+           pushed_at = excluded.pushed_at, seen_at = excluded.seen_at`,
+      )
+      .run(
+        repo.id,
+        repo.fullName,
+        flag(repo.private),
+        flag(repo.fork),
+        flag(repo.archived),
+        repo.defaultBranch,
+        flag(repo.canPush),
+        flag(repo.canAdmin),
+        repo.description,
+        repo.homepage,
+        JSON.stringify(repo.topics),
+        repo.pushedAt,
+        flag(this.trackNew),
+        seenAt,
+      );
+  }
+
+  /** Call after a complete listing: a repository absent from it was deleted or access was lost. */
+  markGone(seenAt: string): void {
+    this.#db.prepare("UPDATE repos SET gone = CASE WHEN seen_at = ? THEN 0 ELSE 1 END").run(seenAt);
+  }
+
+  listRepos(): RepoRow[] {
+    const rows = this.#db.prepare("SELECT * FROM repos ORDER BY full_name COLLATE NOCASE").all() as Row[];
+    return rows.map((row) => ({
+      id: row["id"] as number,
+      fullName: row["full_name"] as string,
+      private: row["private"] === 1,
+      fork: row["fork"] === 1,
+      archived: row["archived"] === 1,
+      defaultBranch: row["default_branch"] as string,
+      canPush: row["can_push"] === 1,
+      canAdmin: row["can_admin"] === 1,
+      description: row["description"] as string | null,
+      homepage: row["homepage"] as string | null,
+      topics: JSON.parse(row["topics"] as string) as string[],
+      pushedAt: row["pushed_at"] as string | null,
+      tracked: row["tracked"] === 1,
+      gone: row["gone"] === 1,
+    }));
+  }
+
+  /** Sets the tracked flag for the named repositories, or for all of them. Returns the names not found. */
+  setTracked(names: string[] | "all", tracked: boolean): string[] {
+    if (names === "all") {
+      this.#db.prepare("UPDATE repos SET tracked = ?").run(flag(tracked));
+      return [];
+    }
+    const update = this.#db.prepare("UPDATE repos SET tracked = ? WHERE full_name = ? COLLATE NOCASE");
+    return names.filter((name) => update.run(flag(tracked), name).changes === 0);
+  }
+
+  putSnapshot(repoId: number, day: string, snapshot: Snapshot): void {
+    this.#db
+      .prepare(
+        `INSERT OR REPLACE INTO repo_snapshots (repo_id, day, stars, forks, open_issues, size_kb)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(repoId, day, snapshot.stars, snapshot.forks, snapshot.openIssues, snapshot.sizeKb);
+  }
+
+  // --- Traffic --------------------------------------------------------------
+
+  putViews(repoId: number, days: TrafficCount[]): void {
+    const statement = this.#db.prepare(
+      `INSERT INTO traffic_daily (repo_id, day, views, view_uniques) VALUES (?, ?, ?, ?)
+       ON CONFLICT (repo_id, day) DO UPDATE SET views = excluded.views, view_uniques = excluded.view_uniques`,
+    );
+    for (const day of days) statement.run(repoId, day.day, day.count, day.uniques);
+  }
+
+  putClones(repoId: number, days: TrafficCount[]): void {
+    const statement = this.#db.prepare(
+      `INSERT INTO traffic_daily (repo_id, day, clones, clone_uniques) VALUES (?, ?, ?, ?)
+       ON CONFLICT (repo_id, day) DO UPDATE SET clones = excluded.clones, clone_uniques = excluded.clone_uniques`,
+    );
+    for (const day of days) statement.run(repoId, day.day, day.count, day.uniques);
+  }
+
+  /**
+   * GitHub leaves out days without visits. Inside the window it answered for, an absent day is
+   * therefore a measured zero. Values already stored are never replaced by that zero.
+   */
+  fillTrafficGaps(repoId: number, days: string[]): void {
+    const statement = this.#db.prepare(
+      `INSERT INTO traffic_daily (repo_id, day, views, view_uniques, clones, clone_uniques)
+       VALUES (?, ?, 0, 0, 0, 0)
+       ON CONFLICT (repo_id, day) DO UPDATE SET
+         views = COALESCE(views, 0), view_uniques = COALESCE(view_uniques, 0),
+         clones = COALESCE(clones, 0), clone_uniques = COALESCE(clone_uniques, 0)`,
+    );
+    for (const day of days) statement.run(repoId, day);
+  }
+
+  putReferrers(
+    repoId: number,
+    day: string,
+    rows: { referrer: string; count: number; uniques: number }[],
+  ): void {
+    this.#db.prepare("DELETE FROM traffic_referrers WHERE repo_id = ? AND day = ?").run(repoId, day);
+    const statement = this.#db.prepare(
+      "INSERT INTO traffic_referrers (repo_id, day, referrer, count, uniques) VALUES (?, ?, ?, ?, ?)",
+    );
+    for (const row of rows) statement.run(repoId, day, row.referrer, row.count, row.uniques);
+  }
+
+  putPaths(
+    repoId: number,
+    day: string,
+    rows: { path: string; title: string; count: number; uniques: number }[],
+  ): void {
+    this.#db.prepare("DELETE FROM traffic_paths WHERE repo_id = ? AND day = ?").run(repoId, day);
+    const statement = this.#db.prepare(
+      "INSERT INTO traffic_paths (repo_id, day, path, title, count, uniques) VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    for (const row of rows) statement.run(repoId, day, row.path, row.title, row.count, row.uniques);
+  }
+
+  // --- Workflow runs --------------------------------------------------------
+
+  /** Whether the stored run already says the same, which lets the collector stop paging. */
+  hasRun(run: RunInput): boolean {
+    const stored = this.#db
+      .prepare("SELECT status, conclusion, updated_at, run_attempt FROM workflow_runs WHERE id = ?")
+      .get(run.id) as Row | undefined;
+    return (
+      stored !== undefined &&
+      stored["status"] === run.status &&
+      stored["conclusion"] === run.conclusion &&
+      stored["updated_at"] === run.updatedAt &&
+      stored["run_attempt"] === run.runAttempt
+    );
+  }
+
+  putRun(run: RunInput): void {
+    this.#db
+      .prepare(
+        `INSERT OR REPLACE INTO workflow_runs
+           (id, repo_id, workflow_id, name, head_branch, head_sha, event, status, conclusion,
+            run_attempt, created_at, run_started_at, updated_at, html_url)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        run.id,
+        run.repoId,
+        run.workflowId,
+        run.name,
+        run.headBranch,
+        run.headSha,
+        run.event,
+        run.status,
+        run.conclusion,
+        run.runAttempt,
+        run.createdAt,
+        run.runStartedAt,
+        run.updatedAt,
+        run.htmlUrl,
+      );
+  }
+
+  // --- Collection journal ---------------------------------------------------
+
+  startCollection(startedAt: string, source: string, areas: string[]): number {
+    const result = this.#db
+      .prepare("INSERT INTO collections (started_at, source, areas) VALUES (?, ?, ?)")
+      .run(startedAt, source, JSON.stringify(areas));
+    return Number(result.lastInsertRowid);
+  }
+
+  finishCollection(
+    id: number,
+    finishedAt: string,
+    result: { requests: number; notModified: number; rateLimited: boolean; errors: CollectionError[] },
+  ): void {
+    this.#db
+      .prepare(
+        "UPDATE collections SET finished_at = ?, requests = ?, not_modified = ?, rate_limited = ?, errors = ? WHERE id = ?",
+      )
+      .run(
+        finishedAt,
+        result.requests,
+        result.notModified,
+        flag(result.rateLimited),
+        JSON.stringify(result.errors),
+        id,
+      );
+  }
+
+  lastCollection(): CollectionRow | undefined {
+    const row = this.#db.prepare("SELECT * FROM collections ORDER BY id DESC LIMIT 1").get() as
+      Row | undefined;
+    if (!row) return undefined;
+    return {
+      source: row["source"] as string,
+      areas: JSON.parse(row["areas"] as string) as string[],
+      startedAt: row["started_at"] as string,
+      finishedAt: row["finished_at"] as string | null,
+      requests: row["requests"] as number | null,
+      notModified: row["not_modified"] as number | null,
+      rateLimited: row["rate_limited"] === 1,
+      errors: JSON.parse((row["errors"] as string | null) ?? "[]") as CollectionError[],
+    };
+  }
+
+  counts(): StoreCounts {
+    const one = (sql: string): Row => this.#db.prepare(sql).get() as Row;
+    const repos = one("SELECT COUNT(*) AS n, COALESCE(SUM(tracked), 0) AS tracked FROM repos WHERE gone = 0");
+    const traffic = one("SELECT COUNT(*) AS n, MIN(day) AS first, MAX(day) AS last FROM traffic_daily");
+    const runs = one(
+      "SELECT COUNT(*) AS n, MIN(created_at) AS first, MAX(created_at) AS last FROM workflow_runs",
+    );
+    return {
+      repos: repos["n"] as number,
+      tracked: repos["tracked"] as number,
+      snapshots: one("SELECT COUNT(*) AS n FROM repo_snapshots")["n"] as number,
+      trafficDays: traffic["n"] as number,
+      firstTrafficDay: traffic["first"] as string | null,
+      lastTrafficDay: traffic["last"] as string | null,
+      runs: runs["n"] as number,
+      firstRunDay: (runs["first"] as string | null)?.slice(0, 10) ?? null,
+      lastRunDay: (runs["last"] as string | null)?.slice(0, 10) ?? null,
+    };
+  }
+
+  /** For tests and ad-hoc reports. */
+  query(sql: string, ...parameters: (string | number | null)[]): Row[] {
+    // node:sqlite returns objects without a prototype; hand out ordinary ones.
+    return this.#db
+      .prepare(sql)
+      .all(...parameters)
+      .map((row) => ({ ...row }));
+  }
+}
+
+function flag(value: boolean): number {
+  return value ? 1 : 0;
+}

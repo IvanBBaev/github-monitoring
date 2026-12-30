@@ -1,0 +1,329 @@
+import assert from "node:assert/strict";
+import { after, before, beforeEach, test } from "node:test";
+import { collect } from "../src/core/collect/collect.js";
+import { CollectionLock } from "../src/core/store/lock.js";
+import { GitHubClient } from "../src/core/github/client.js";
+import { Store } from "../src/core/store/store.js";
+import { FakeGitHub, type FakeRun } from "./fake-github/server.js";
+
+const github = new FakeGitHub();
+let store: Store;
+before(() => github.start());
+after(() => github.stop());
+beforeEach(() => {
+  store = new Store(":memory:");
+  github.log = [];
+  github.remaining = 5000;
+  github.failures.clear();
+  github.failRepoPage = undefined;
+  github.user = { id: 1, login: "me" };
+  github.repos = [
+    {
+      id: 1,
+      full_name: "me/app",
+      stars: 12,
+      views: [
+        { timestamp: "2026-12-28T00:00:00Z", count: 10, uniques: 4 },
+        { timestamp: "2026-12-29T00:00:00Z", count: 6, uniques: 3 },
+      ],
+      clones: [{ timestamp: "2026-12-29T00:00:00Z", count: 2, uniques: 1 }],
+      referrers: [{ referrer: "google.com", count: 5, uniques: 2 }],
+      paths: [{ path: "/me/app", title: "me/app", count: 9, uniques: 4 }],
+      runs: [
+        { id: 101, created_at: "2026-12-28T10:00:00Z" },
+        { id: 102, created_at: "2026-12-29T10:00:00Z", conclusion: "failure" },
+      ],
+    },
+    { id: 2, full_name: "org/shared", push: false, runs: [{ id: 201, created_at: "2026-12-29T09:00:00Z" }] },
+  ];
+});
+
+const now = () => new Date("2026-12-30T08:00:00Z");
+const run = (options: object = {}, reserve = 100) =>
+  collect(new GitHubClient({ token: "test-token", baseUrl: github.url, cache: store, reserve }), store, {
+    source: "cli",
+    now,
+    ...options,
+  });
+
+test("a collection stores repositories, snapshots, traffic and workflow runs", async () => {
+  const result = await run();
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.repos, 2);
+  assert.equal(result.tracked, 2);
+
+  assert.deepEqual(
+    store.query(
+      "SELECT day, views, view_uniques, clones FROM traffic_daily WHERE day >= '2026-12-27' ORDER BY day",
+    ),
+    [
+      { day: "2026-12-27", views: 0, view_uniques: 0, clones: 0 },
+      { day: "2026-12-28", views: 10, view_uniques: 4, clones: 0 },
+      { day: "2026-12-29", views: 6, view_uniques: 3, clones: 2 },
+    ],
+  );
+  assert.deepEqual(store.query("SELECT day, referrer, count FROM traffic_referrers"), [
+    { day: "2026-12-30", referrer: "google.com", count: 5 },
+  ]);
+  assert.deepEqual(store.query("SELECT repo_id, day, stars FROM repo_snapshots ORDER BY repo_id"), [
+    { repo_id: 1, day: "2026-12-30", stars: 12 },
+    { repo_id: 2, day: "2026-12-30", stars: 0 },
+  ]);
+  assert.deepEqual(store.query("SELECT id, conclusion FROM workflow_runs ORDER BY id"), [
+    { id: 101, conclusion: "success" },
+    { id: 102, conclusion: "failure" },
+    { id: 201, conclusion: "success" },
+  ]);
+});
+
+test("traffic is not requested for a repository without push access", async () => {
+  await run();
+  assert.equal(github.requestsTo("/repos/org/shared/traffic"), 0);
+  assert.equal(github.requestsTo("/repos/me/app/traffic"), 4);
+});
+
+test("a second collection on the same day adds no rows and is answered from the cache", async () => {
+  await run();
+  const before = store.counts();
+  const second = await run();
+  assert.deepEqual(store.counts(), before);
+  assert.equal(second.notModified, second.requests, "every request came back as 304");
+});
+
+test("today's partial traffic count is replaced by the later, larger one", async () => {
+  await run();
+  github.repos[0]!.views![1] = { timestamp: "2026-12-29T00:00:00Z", count: 15, uniques: 7 };
+  await run();
+  assert.deepEqual(store.query("SELECT views FROM traffic_daily WHERE day = '2026-12-29'"), [{ views: 15 }]);
+});
+
+test("an untracked repository is listed but not collected, and stays untracked", async () => {
+  await run();
+  assert.deepEqual(store.setTracked(["org/shared"], false), []);
+  github.log = [];
+  const result = await run();
+  assert.equal(result.tracked, 1);
+  assert.equal(github.requestsTo("/repos/org/shared"), 0);
+  assert.equal(store.listRepos().find((repo) => repo.fullName === "org/shared")?.tracked, false);
+});
+
+test("with auto-tracking off, a new repository waits for the user to pick it", async () => {
+  store.trackNew = false;
+  const result = await run();
+  assert.equal(result.repos, 2);
+  assert.equal(result.tracked, 0);
+  assert.equal(store.counts().snapshots, 0);
+});
+
+test("paging through runs stops at the first page with nothing new", async () => {
+  const runs: FakeRun[] = Array.from({ length: 250 }, (_, index) => ({
+    id: 1000 + index,
+    created_at: new Date(Date.UTC(2026, 10, 1, 0, index)).toISOString(),
+  }));
+  github.repos = [{ id: 1, full_name: "me/app", runs }];
+  await run();
+  assert.equal(store.counts().runs, 250);
+  assert.equal(github.requestsTo("/actions/runs"), 3);
+
+  runs.push({ id: 5000, created_at: "2026-12-29T00:00:00Z" });
+  github.log = [];
+  await run();
+  assert.equal(store.counts().runs, 251);
+  assert.equal(github.requestsTo("/actions/runs"), 2, "page 1 had the new run, page 2 had nothing new");
+});
+
+test("the first collection of a busy repository is capped", async () => {
+  github.repos = [
+    {
+      id: 1,
+      full_name: "me/app",
+      runs: Array.from({ length: 250 }, (_, index) => ({
+        id: 1000 + index,
+        created_at: new Date(Date.UTC(2026, 10, 1, 0, index)).toISOString(),
+      })),
+    },
+  ];
+  await run({ maxRunPages: 1 });
+  assert.equal(store.counts().runs, 100);
+});
+
+test("a re-run of an old workflow run updates the stored row", async () => {
+  await run();
+  Object.assign(github.repos[0]!.runs![1]!, {
+    conclusion: "success",
+    run_attempt: 2,
+    updated_at: "2026-12-30T07:00:00Z",
+  });
+  await run();
+  assert.deepEqual(store.query("SELECT conclusion, run_attempt FROM workflow_runs WHERE id = 102"), [
+    { conclusion: "success", run_attempt: 2 },
+  ]);
+});
+
+test("a failure in one repository is recorded and the others are still collected", async () => {
+  github.failures.set("/repos/me/app/actions/runs", { status: 404, body: '{"message":"Not Found"}' });
+  const result = await run();
+  assert.equal(result.errors.length, 1);
+  assert.equal(result.errors[0]?.repo, "me/app");
+  assert.equal(result.errors[0]?.area, "runs");
+  assert.equal(result.rateLimited, false);
+  assert.equal(store.counts().runs, 1, "org/shared was collected");
+  assert.equal(store.counts().trafficDays, 13, "traffic of me/app was collected");
+  assert.equal(store.lastCollection()?.errors.length, 1);
+});
+
+test("a repository that disappears is marked gone and keeps its history", async () => {
+  await run();
+  github.repos.pop();
+  const result = await run({ now: () => new Date("2026-12-30T09:00:00Z") });
+  assert.equal(result.repos, 1);
+  assert.equal(store.listRepos().find((repo) => repo.fullName === "org/shared")?.gone, true);
+  assert.equal(store.query("SELECT COUNT(*) AS n FROM workflow_runs WHERE repo_id = 2")[0]?.["n"], 1);
+});
+
+test("running out of rate limit stops the collection and says so", async () => {
+  github.remaining = 4; // the account, the repository list, then two of the four traffic calls
+  const result = await run({}, 0);
+  assert.equal(result.rateLimited, true);
+  assert.equal(result.errors.length, 1);
+  assert.equal(github.requestsTo("/repos/org/shared"), 0, "nothing was asked after the limit hit");
+  assert.equal(store.counts().trafficDays, 0, "a half-read traffic set is not stored");
+  assert.equal(store.lastCollection()?.rateLimited, true);
+});
+
+test("a day without visits is a measured zero, but today is left open", async () => {
+  await run();
+  const days = store.query("SELECT day, views FROM traffic_daily ORDER BY day");
+  assert.equal(days[0]?.["day"], "2026-12-17", "the window starts 13 days before today");
+  assert.equal(days.at(-1)?.["day"], "2026-12-29", "nothing is claimed about today yet");
+});
+
+test("a day stored earlier is not zeroed when GitHub stops returning it", async () => {
+  await run();
+  github.repos[0]!.views = [];
+  await run();
+  assert.deepEqual(store.query("SELECT views FROM traffic_daily WHERE day = '2026-12-28'"), [{ views: 10 }]);
+});
+
+test("a walk through runs that fails half-way leaves no hole behind", async () => {
+  const runs: FakeRun[] = Array.from({ length: 250 }, (_, index) => ({
+    id: 1000 + index,
+    created_at: new Date(Date.UTC(2026, 10, 1, 0, index)).toISOString(),
+  }));
+  github.repos = [{ id: 1, full_name: "me/app", push: false, runs }];
+  github.remaining = 3; // the account, the list, and the first page of runs
+  assert.equal((await run({}, 0)).rateLimited, true);
+  assert.equal(store.counts().runs, 0);
+
+  github.remaining = 5000;
+  assert.deepEqual((await run()).errors, []);
+  assert.equal(store.counts().runs, 250);
+});
+
+test("a repository list that fails half-way marks nothing as gone and stops the collection", async () => {
+  github.repos = Array.from({ length: 150 }, (_, index) => ({ id: index + 1, full_name: `me/r${index}` }));
+  await run({ areas: [] });
+  github.repos[0]!.stars = 5; // so that page one is not simply served from the cache
+  github.failRepoPage = 2;
+  github.log = [];
+  const result = await run();
+  assert.match(result.errors[0]?.message ?? "", /500/);
+  assert.equal(store.counts().repos, 150);
+  assert.equal(github.requestsTo("/repos/me/"), 0);
+});
+
+test("a repository that comes back is no longer gone", async () => {
+  await run();
+  const shared = github.repos.pop()!;
+  await run({ now: () => new Date("2026-12-30T09:00:00Z") });
+  github.repos.push(shared);
+  const result = await run({ now: () => new Date("2026-12-30T10:00:00Z") });
+  assert.equal(result.repos, 2);
+});
+
+test("a renamed repository keeps its history", async () => {
+  await run();
+  github.repos[0]!.full_name = "me/renamed";
+  await run();
+  assert.equal(store.listRepos().find((repo) => repo.id === 1)?.fullName, "me/renamed");
+  assert.equal(store.query("SELECT COUNT(*) AS n FROM workflow_runs WHERE repo_id = 1")[0]?.["n"], 2);
+});
+
+test("another account is refused and changes nothing; a renamed login is not another account", async () => {
+  await run();
+  github.user = { id: 1, login: "me-renamed" };
+  assert.deepEqual((await run()).errors, []);
+
+  github.user = { id: 2, login: "someone-else" };
+  github.repos = [];
+  const result = await run();
+  assert.match(result.errors[0]?.message ?? "", /belongs to me-renamed .* token is for someone-else/);
+  assert.equal(store.counts().repos, 2);
+});
+
+test("only the requested areas and repositories are collected", async () => {
+  await run({ areas: ["runs"], repos: ["ME/app"] });
+  assert.equal(github.requestsTo("/traffic"), 0);
+  assert.equal(github.requestsTo("/repos/org/shared"), 0);
+  assert.equal(store.counts().runs, 2);
+
+  const result = await run({ repos: ["me/typo"] });
+  assert.deepEqual(result.errors, [{ repo: "me/typo", area: "repos", message: "not found, or not tracked" }]);
+});
+
+test("a second collector is turned away while the first one is alive", async () => {
+  const other = new CollectionLock(store);
+  assert.equal(other.take(), true);
+  const result = await run();
+  assert.equal(result.skipped, "locked");
+  assert.equal(github.log.length, 0);
+  other.release();
+  assert.equal((await run()).skipped, undefined);
+});
+
+test("a lock with an old heartbeat is taken over, and its former owner notices", () => {
+  let time = Date.now();
+  const sleeper = new CollectionLock(store, () => time);
+  sleeper.take();
+  time += 60_000;
+  assert.equal(sleeper.heartbeat(), true);
+  const other = new CollectionLock(store, () => time);
+  assert.equal(other.take(), false);
+  time += 121_000;
+  assert.equal(other.take(), true);
+  assert.equal(sleeper.heartbeat(), false);
+  sleeper.release();
+  assert.equal(other.heartbeat(), true, "the former owner cannot release a lock that is not its own");
+});
+
+test("the lock of a crashed process is taken over at once", () => {
+  new CollectionLock(store).take();
+  const held = JSON.parse(store.getMeta("lock")!) as object;
+  store.setMeta("lock", JSON.stringify({ ...held, pid: 2 ** 30 }));
+  assert.equal(new CollectionLock(store).take(), true);
+});
+
+test("an aborted collection stops, reads as unfinished and frees the lock", async () => {
+  const abort = new AbortController();
+  const result = await run({ signal: abort.signal, onProgress: () => abort.abort() });
+  assert.equal(result.aborted, true);
+  assert.deepEqual(result.errors, []);
+  assert.equal(github.requestsTo("/repos/me/app"), 0);
+  assert.equal(store.lastCollection()?.finishedAt, null);
+  assert.equal(new CollectionLock(store).take(), true);
+});
+
+test("a missing permission is explained", async () => {
+  github.failures.set("/repos/me/app/traffic/views", {
+    status: 403,
+    body: '{"message":"Resource not accessible by personal access token"}',
+  });
+  github.failures.set("/repos/org/shared/actions/runs", {
+    status: 403,
+    body: '{"message":"Resource protected by organization SAML enforcement"}',
+    headers: { "x-github-sso": "required; url=https://github.com/orgs/org/sso?token=1" },
+  });
+  const messages = (await run()).errors.map((error) => error.message);
+  assert.match(messages[0] ?? "", /lacks a permission, probably "Administration: read"/);
+  assert.match(messages[1] ?? "", /authorise the token at https:\/\/github\.com\/orgs\/org\/sso/);
+});

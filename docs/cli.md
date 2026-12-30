@@ -1,0 +1,152 @@
+# Command-line tool
+
+Binary: `github-monitoring`. Purpose: collect on a schedule, report in a terminal, export.
+It never changes anything on GitHub (decision D4).
+
+## Design rules
+
+- `main(argv, io)` returns the exit code and takes `{ env, out, err }`. It does not touch
+  `process` directly, so every command is tested in-process.
+- Results go to standard output, problems and progress to standard error. Output piped to a
+  file contains only the result.
+- Human output by default; `--json` on every reporting command prints one JSON document with
+  a stable shape; `--csv` where the result is a table.
+- No colour when the output is not a terminal or `NO_COLOR` is set.
+- No interactive prompts. A scheduled job must never hang waiting for input.
+- Arguments are parsed with `node:util` `parseArgs`. No dependency.
+- `node:sqlite` prints an "experimental" warning on Node 22. The entry file filters that one
+  warning before loading the rest, so cron logs stay clean. Other warnings pass through.
+
+## Global options
+
+| Option | Meaning |
+|---|---|
+| `--db <path>` | Store file. Default `~/.github-monitoring/data.db`, or `GITHUB_MONITORING_DB` |
+| `--json` | Machine-readable output |
+| `-h`, `--help` | Help (one text for all commands) |
+| `-v`, `--version` | Version from `package.json` |
+
+Environment: `GH_TOKEN`, `GITHUB_TOKEN` (token), `GITHUB_API_URL` (API root, for GitHub
+Enterprise Server), `GITHUB_MONITORING_DB`, `NO_COLOR`.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | Finished with problems (some repository or area failed), or a runtime error |
+| 2 | Wrong usage: unknown command, option or argument |
+| 3 | Stopped by the rate limit; run again after the reset |
+| 4 | Another process is collecting; nothing was done |
+
+## Commands
+
+### `collect` (M1)
+
+```
+github-monitoring collect [--areas <list>] [--repo <owner/name>]... [--quiet] [--json]
+```
+
+Runs one collection ([collection.md](collection.md)). `--areas` is a comma-separated list
+(`repos,traffic,runs,…`); the default is every area. (The "due" schedule belongs to the extension's
+scheduler; a person or a cron job that asks for a collection gets one.) Progress is printed
+to standard error only when it is a terminal. Ctrl-C ends the collection cleanly.
+
+Output:
+
+```
+Collected 12 of 14 repositories (2 not tracked).
+Requests: 57 (31 not modified). Rate limit: 4890 of 5000 left.
+```
+
+Problems go to standard error, one line each: `owner/name — traffic: needs write access to the repository (403 …)`.
+Without a token: exit 1 with
+`No GitHub token. Set GH_TOKEN or GITHUB_TOKEN, or sign in with "gh auth login".`
+
+### `status` (M1)
+
+No network. Shows the store path, the account, repositories tracked of total, row counts and
+date range per area, the last collection (time, outcome, requests, problems) and the rate
+limit seen then.
+
+```
+Store: /Users/me/.github-monitoring/data.db
+Account: octocat @ github.com
+Repositories: 12 tracked of 14
+Traffic: 168 repository-days (2026-12-16 to 2026-12-30)
+Workflow runs: 2314 (2026-10-02 to 2026-12-30)
+Daily snapshots: 12
+Last collection: 2026-12-30T08:00:00Z — ok, 57 requests
+Rate limit then: 4890 of 5000 left, reset at 2026-12-30T09:00:00Z
+```
+
+### `repos` (M1)
+
+```
+github-monitoring repos                         list, with [x] tracked / [ ] not tracked
+github-monitoring repos track <owner/name>...   or --all
+github-monitoring repos untrack <owner/name>... or --all
+github-monitoring repos auto <on|off>           whether new repositories start tracked
+```
+
+Names match case-insensitively. An unknown name prints `Not found: <name>` and the exit code
+is 1; the known names are still applied. `track`/`untrack` with neither names nor `--all`,
+or with both, is a usage error.
+
+List line: `[x] owner/name  (private, fork, archived, no traffic access)` — only the notes
+that apply, `public` or `private` always first.
+
+### `backfill` (M2)
+
+```
+github-monitoring backfill runs [--repo <owner/name>]... [--since <YYYY-MM>] [--budget <requests>]
+```
+
+Fetches workflow-run history month by month, resumable. `--budget` stops after that many
+requests (default: stop at the client's reserve). Prints progress per repository and month
+to standard error.
+
+### `report` (M2)
+
+```
+github-monitoring report overview [--range 30d] [--repo ...]
+github-monitoring report ci       [--range 30d] [--repo ...] [--by workflow|repo|branch]
+github-monitoring report traffic  [--range 14d] [--repo ...]
+```
+
+Prints the same view models the extension draws ([metrics.md](metrics.md)) as tables, with a
+one-line sparkline per series where the terminal supports Unicode. Later milestones add
+`report stars`, `report security`, `report prs`, `report issues`, `report releases`.
+
+`report ci` exits 1 when any default-branch workflow is red, so it can gate a script;
+`--no-fail` turns that off.
+
+### `export` (M2)
+
+```
+github-monitoring export <table> [--format csv|json] [--since <day>] [--repo ...]
+```
+
+Raw rows of one table, for spreadsheets and other tools.
+
+### `doctor` (M2)
+
+Checks and explains: Node version, store opens and its schema version, token found and from
+where, the account, granted scopes (from the `x-oauth-scopes` header for classic tokens),
+rate limit, and for each area one probe request against one repository to show which
+permissions are missing. Prints a fix for every failed check.
+
+### `vacuum` (M7)
+
+Compacts the store file.
+
+## Scheduling examples (for the README)
+
+```
+# cron, every day at 07:15
+15 7 * * *  GH_TOKEN=… /usr/local/bin/github-monitoring collect --quiet
+```
+
+Also document launchd (macOS) and Task Scheduler (Windows), and warn that a token in a
+crontab is readable by anyone who can read the file; prefer `gh auth token` or the OS
+keychain where available.

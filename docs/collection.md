@@ -1,0 +1,167 @@
+# Collection
+
+A **collection** is one run that copies data from GitHub into the store. It is the only way
+data enters the store, whoever starts it: the CLI, the extension's scheduler, or the Refresh
+button.
+
+## Contract
+
+```ts
+collect(client: GitHubClient, store: Store, options: {
+  areas?: Area[],            // default: every area that is implemented
+  repos?: string[],          // full names; default: every tracked repository
+  source: "cli" | "extension",
+  now?: () => Date,
+  maxRunPages?: number,      // default 10
+  onProgress?: (p: { repo: string, done: number, total: number }) => void,
+  signal?: AbortSignal       // give the same signal to the client
+}): Promise<CollectResult>
+
+interface CollectResult {
+  repos: number          // repositories the account can see
+  tracked: number        // of those, tracked
+  collected: number      // of those, collected this time
+  requests: number
+  notModified: number
+  rateLimited: boolean
+  aborted: boolean       // stopped by the signal; the journal row keeps finished_at empty
+  skipped: "locked" | undefined   // another process is collecting
+  errors: { repo: string, area: string, message: string }[]
+}
+```
+
+Properties every collector must have:
+
+1. **Idempotent.** Running twice in a row leaves the same rows. A second run on the same day
+   is answered almost entirely with `304`.
+2. **Isolated.** A failure in one area of one repository is recorded in `errors` and the
+   collection continues with the next area.
+3. **Stops on rate limit.** A `RateLimitError` ends the collection (every further request
+   would fail), sets `rateLimited`, and is recorded once.
+4. **Atomic per unit.** Rows of one repository and area are written in one transaction after
+   all their requests succeeded. A half-read set is not stored.
+5. **Never touches the user's choices.** `repos.tracked` and `meta.track_new` are written
+   only by the user.
+6. **Sequential.** One request at a time.
+
+## Order of one collection
+
+1. Take the lock (below). If it is held, return `skipped: "locked"`.
+2. Insert a row into `collections`.
+3. **Account check.** `GET /user`; compare `id` and the API host with `meta.account_id`
+   and `meta.account_host`. First run: store them. Different: stop with an error that names
+   both accounts and tells the user to use another store file.
+4. **Repositories** (always, whatever `areas` says — the other collectors need the list). If
+   this or the account check fails, the collection stops.
+5. For each tracked, not-gone repository, in name order, each requested area.
+6. Housekeeping: delete stale `http_cache` rows.
+7. Update the `collections` row, store the rate limit in `meta`, release the lock.
+
+## Lock
+
+Stored in `meta` under the key `lock` as JSON `{ owner, pid, host, takenAt, heartbeatAt }`,
+where `owner` is a random id of the process.
+
+- Take: inside a transaction, read the key; if absent, or `heartbeatAt` is older than
+  2 minutes, write own value. Otherwise fail.
+- While collecting, a timer refreshes `heartbeatAt` every 30 seconds. If the lock turns out to
+  belong to someone else (this process slept too long), the collection stops.
+- Release: delete the key if `owner` is still ours.
+- A lock taken on this machine by a process that no longer exists is taken over at once; any
+  other crashed owner blocks the others for at most 2 minutes.
+
+`copilot-meter` solves the same problem in `owner-lock.js`; read it before implementing.
+
+## Collectors
+
+### Repositories (M1)
+
+- Read every page of `/user/repos`. **Only after the whole list arrived**, in one transaction:
+  upsert every repository with `seen_at` = collection start; then set `gone = 1` for every
+  row whose `seen_at` differs, and `gone = 0` for the rest. A partly read list must never mark
+  repositories as gone.
+- A new repository gets `tracked` = `meta.track_new` (default 1). An existing row keeps its
+  value.
+- Write one `repo_snapshots` row for today for every **tracked** repository from the same
+  response (no extra request).
+- A renamed repository keeps its id, so its history stays attached; only `full_name` changes.
+
+### Traffic (M1)
+
+- Only for repositories with `can_push = 1`. Asking without push access is a guaranteed `403`.
+- Four requests (views, clones, referrers, paths); then one transaction.
+- Views and clones: upsert each returned day. Today's number is partial and grows during the
+  day, so a later collection **overwrites** it.
+- Referrers and paths: replace today's snapshot.
+- Days of the window missing from the response: see V3 in [github-api.md](github-api.md).
+- This is the collector that must run at least once every 14 days per repository, or days
+  are lost for good. Recommended schedule: daily.
+
+### Workflow runs (M1)
+
+- Page through `/repos/{o}/{r}/actions/runs`, newest first.
+- For each run ask `store.hasRun`, which is true when the stored row already has the same `status`, `conclusion`, `updated_at` and `run_attempt`.
+- **Stop when a whole page changed nothing**, or after `maxRunPages` pages.
+- **Write only after the walk is over**, in one transaction. Storing page by page would leave
+  a permanent hole when a later page fails: the next collection would find page one unchanged
+  and stop there. The pages already read are in the HTTP cache, so the retry gets them free.
+- A re-run changes `run_attempt` and `updated_at`, so a re-run of a recent run is picked up.
+  A re-run of a run older than the first unchanged page is missed; the weekly deep pass
+  (below) repairs that.
+- The page cap bounds the first collection of a busy repository to 1 000 runs. Older history
+  comes from **backfill**.
+
+### Backfill of workflow runs (M2)
+
+A separate command, because it can cost thousands of requests:
+
+- Walk backwards with the `created` filter in windows of one month
+  (`?created=2026-11-01..2026-11-30`), since deep pagination of one list is limited.
+- Record progress per repository in `meta` (`backfill.runs.<repo_id>` = oldest month done) so
+  that it resumes after a rate-limit stop.
+- Stop at the repository's creation date or at the retention limit (V4).
+
+### Weekly deep pass (M2)
+
+Once every 7 days the runs collector ignores the early-stop rule for the pages covering the
+last 30 days, to pick up late re-runs.
+
+### Later collectors
+
+Each follows the same contract. Notes that are not obvious:
+
+| Area | Milestone | Rule |
+|---|---|---|
+| Workflows | M2 | One request per repository; needed to name workflows and to know the default-branch set |
+| Jobs | M5 | Fetch once for each run with `status = completed` that has no jobs yet; never again. Limited to runs of the last 90 days unless backfilling |
+| Stargazers | M5 | First time: all pages. Later: the list is oldest first; read from the last page backwards until a page adds nothing. Reconcile the count with `repo_snapshots.stars`: a lower count means un-stars, which the list cannot show |
+| Releases | M5 | All pages while fewer than 300 releases; snapshot `download_count` of every asset each day |
+| Alerts | M5 | All states, `sort=updated`, stop at the first page with nothing new. Remember "not available" per repository and kind in `meta` and re-check it weekly instead of daily |
+| Pull requests, issues | M6 | GraphQL, ordered by update time descending, stop at the first item whose `updatedAt` is older than the last successful collection of that repository and area |
+| Code activity | M6 | `retryOn202`; if still computing, leave it for the next collection without reporting an error |
+| Notifications | M6 | Account-wide, one list; use the `Last-Modified` / `If-Modified-Since` pair and respect the `X-Poll-Interval` header |
+
+## Schedule
+
+| Starter | When |
+|---|---|
+| Extension | On activation if the last successful collection is older than the interval; then every `githubMonitoring.collect.intervalMinutes` (default 60) while a VS Code window is open |
+| Extension, Refresh button | Now, limited to the page's area and the filtered repositories |
+| CLI | When invoked. For unattended use: cron, launchd, Task Scheduler — examples in the README |
+
+Areas do not all need the same frequency. The scheduler passes the areas that are due:
+
+| Area | Due every |
+|---|---|
+| Repositories, workflow runs, alerts, pull requests, issues, notifications | interval (default 1 h) |
+| Traffic, snapshots, release downloads, stargazers | 24 h |
+| Code activity, languages, health checks | 7 days |
+
+"Due" is computed from the `collections` table (last finished collection that included the
+area without a rate-limit stop).
+
+## Reporting
+
+Every collection leaves a `collections` row. `status` (CLI) and the panel footer (extension)
+show: when the last collection ran, whether it finished, how many requests it used, the
+remaining rate limit, and every recorded problem with the repository and area it belongs to.

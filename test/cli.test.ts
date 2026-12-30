@@ -1,0 +1,141 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, beforeEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { main } from "../src/cli/main.js";
+import { CollectionLock } from "../src/core/store/lock.js";
+import { Store } from "../src/core/store/store.js";
+import { FakeGitHub } from "./fake-github/server.js";
+
+const github = new FakeGitHub();
+const directory = mkdtempSync(join(tmpdir(), "github-monitoring-test-"));
+let db = "";
+let counter = 0;
+before(() => github.start());
+after(async () => {
+  await github.stop();
+  rmSync(directory, { recursive: true, force: true });
+});
+beforeEach(() => {
+  db = join(directory, `store-${++counter}.db`);
+  github.remaining = 5000;
+  github.repos = [
+    { id: 1, full_name: "me/app", views: [{ timestamp: "2026-12-29T00:00:00Z", count: 6, uniques: 3 }] },
+    { id: 2, full_name: "me/private-tool", private: true },
+  ];
+});
+
+async function cli(args: string[], env: Record<string, string> = {}) {
+  const out: string[] = [];
+  const err: string[] = [];
+  const code = await main(args, {
+    // PATH is empty so that a `gh` installed on the machine cannot supply a real token.
+    env: { GH_TOKEN: "test-token", GITHUB_API_URL: github.url, GITHUB_MONITORING_DB: db, PATH: "", ...env },
+    out: (line) => out.push(line),
+    err: (line) => err.push(line),
+  });
+  return { code, out: out.join("\n"), err: err.join("\n") };
+}
+
+test("collect, then status reports what was stored", async () => {
+  const collected = await cli(["collect"]);
+  assert.equal(collected.code, 0, collected.err);
+  assert.match(collected.out, /Collected 2 of 2 repositories\./);
+
+  const status = await cli(["status"]);
+  assert.equal(status.code, 0);
+  assert.match(status.out, /Repositories: 2 tracked of 2/);
+  assert.match(status.out, /Traffic: \d+ repository-days \(/);
+  assert.match(status.out, /Last collection: .* — ok/);
+});
+
+test("repos lists, untracks and tracks", async () => {
+  await cli(["collect"]);
+  const untracked = await cli(["repos", "untrack", "me/private-tool"]);
+  assert.equal(untracked.code, 0);
+  const list = await cli(["repos"]);
+  assert.match(list.out, /\[x\] me\/app {2}\(public\)/);
+  assert.match(list.out, /\[ \] me\/private-tool {2}\(private\)/);
+
+  const collected = await cli(["collect"]);
+  assert.match(collected.out, /Collected 1 of 2 repositories \(1 not tracked\)\./);
+
+  await cli(["repos", "track", "--all"]);
+  assert.doesNotMatch((await cli(["repos"])).out, /\[ \]/);
+});
+
+test("repos untrack reports a name it does not know", async () => {
+  await cli(["collect"]);
+  const result = await cli(["repos", "untrack", "me/nope"]);
+  assert.equal(result.code, 1);
+  assert.match(result.err, /Not found: me\/nope/);
+});
+
+test("collect without a token explains how to provide one", async () => {
+  const result = await cli(["collect"], { GH_TOKEN: "" });
+  assert.equal(result.code, 1);
+  assert.match(result.err, /No GitHub token/);
+});
+
+test("collect exits 3 when the rate limit runs out", async () => {
+  github.remaining = 101; // one above the reserve
+  const result = await cli(["collect"]);
+  assert.equal(result.code, 3);
+  assert.match(result.err, /rate limit ran out; it resets at/);
+});
+
+test("a wrong command or option is a usage error", async () => {
+  assert.equal((await cli(["explode"])).code, 2);
+  assert.equal((await cli(["status", "--nope"])).code, 2);
+  assert.equal((await cli(["repos", "track"])).code, 2);
+  assert.equal((await cli(["repos", "track", "me/app", "--all"])).code, 2);
+  assert.equal((await cli(["repos", "auto", "maybe"])).code, 2);
+  assert.equal((await cli(["repos", "--all"])).code, 2);
+  assert.equal((await cli(["status", "--quiet"])).code, 2);
+  assert.equal((await cli(["status", "extra"])).code, 2);
+  assert.equal((await cli(["collect", "--areas", "nope"])).code, 2);
+});
+
+test("the installed entry point runs and keeps stderr free of the SQLite notice", () => {
+  const entry = fileURLToPath(new URL("../src/index.js", import.meta.url));
+  const run = (args: string[]) =>
+    execFileSync(process.execPath, [entry, ...args], {
+      encoding: "utf8",
+      env: { ...process.env, GITHUB_MONITORING_DB: db },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  assert.match(run(["--version"]), /^\d+\.\d+\.\d+\n$/);
+  assert.match(run(["status"]), /Last collection: never/);
+});
+
+test("collect exits 4 while another process is collecting", async () => {
+  await cli(["collect"]);
+  const store = new Store(db);
+  new CollectionLock(store).take();
+  store.close();
+  const result = await cli(["collect"]);
+  assert.equal(result.code, 4);
+  assert.match(result.err, /Another process is collecting/);
+});
+
+test("collect --quiet prints nothing when all is well", async () => {
+  assert.deepEqual(await cli(["collect", "--quiet"]), { code: 0, out: "", err: "" });
+});
+
+test("repos auto off leaves new repositories alone", async () => {
+  await cli(["repos", "auto", "off"]);
+  assert.match((await cli(["collect"])).out, /Collected 0 of 2 repositories \(2 not tracked\)/);
+});
+
+test("--json prints one document with the documented fields", async () => {
+  const collected = JSON.parse((await cli(["collect", "--json"])).out) as Record<string, unknown>;
+  assert.equal(collected["collected"], 2);
+  assert.equal(collected["skipped"], null);
+  const status = JSON.parse((await cli(["status", "--json"])).out) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(status), ["store", "account", "counts", "lastCollection", "rateLimit"]);
+  const repos = JSON.parse((await cli(["repos", "--json"])).out) as { repositories: unknown[] };
+  assert.equal(repos.repositories.length, 2);
+});

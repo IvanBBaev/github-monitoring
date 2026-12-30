@@ -1,0 +1,39 @@
+{
+  "name": "github-monitoring",
+  "version": "0.1.0",
+  "description": "Charts and status for your GitHub repositories: CI health, traffic, stars. Not affiliated with GitHub.",
+  "author": "Ivan Baev",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.13.0 || >=23.4.0"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:test": "node -e \"fs.rmSync('out',{recursive:true,force:true})\" && tsc -p .",
+    "typecheck": "tsc -p . --noEmit",
+    "lint": "eslint . --max-warnings 0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "npm run build:test && node --test \"out/test/**/*.test.js\"",
+    "test:coverage": "npm run build:test && node --test --experimental-test-coverage --test-coverage-include=\"out/src/**\" --test-coverage-lines=80 \"out/test/**/*.test.js\" && node --test --experimental-test-coverage --test-coverage-include=\"out/src/core/**\" --test-coverage-lines=90 \"out/test/**/*.test.js\"",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm run test:coverage && npm run build && npm audit --omit=dev",
+    "start": "npm run build && node dist/cli.js"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.79.0"
+  },
+  "bin": {
+    "github-monitoring": "dist/cli.js"
+  },
+  "files": [
+    "dist/"
+  ]
+}

@@ -1,0 +1,228 @@
+import assert from "node:assert/strict";
+import { after, before, beforeEach, test } from "node:test";
+import { GitHubClient, GitHubError, RateLimitError, type CachedResponse } from "../src/core/github/client.js";
+import { FakeGitHub } from "./fake-github/server.js";
+
+const github = new FakeGitHub();
+before(() => github.start());
+after(() => github.stop());
+beforeEach(() => {
+  github.repos = [];
+  github.log = [];
+  github.remaining = 5000;
+  github.written = [];
+  github.failures.clear();
+  github.pending202.clear();
+});
+
+function memoryCache() {
+  const entries = new Map<string, CachedResponse>();
+  return {
+    getCached: (url: string) => entries.get(url),
+    putCached: (url: string, entry: CachedResponse) => void entries.set(url, entry),
+  };
+}
+
+const client = (extra: object = {}) =>
+  new GitHubClient({ token: "test-token", baseUrl: github.url, sleep: async () => {}, ...extra });
+
+const manyRepos = (count: number) =>
+  Array.from({ length: count }, (_, index) => ({ id: index + 1, full_name: `me/repo-${index + 1}` }));
+
+test("pages follows the Link header to the end of the list", async () => {
+  github.repos = manyRepos(5);
+  const names: string[] = [];
+  for await (const page of client().pages<{ full_name: string }>("/user/repos", { query: { per_page: 2 } })) {
+    names.push(...page.map((repo) => repo.full_name));
+  }
+  assert.equal(names.length, 5);
+  assert.equal(github.log.length, 3);
+});
+
+test("pages unwraps a list that sits under a key", async () => {
+  github.repos = [{ id: 1, full_name: "me/a", runs: [{ id: 7, created_at: "2026-12-01T10:00:00Z" }] }];
+  const pages = [];
+  for await (const page of client().pages<{ id: number }>("/repos/me/a/actions/runs", {
+    itemsKey: "workflow_runs",
+  })) {
+    pages.push(page);
+  }
+  assert.deepEqual(
+    pages.map((page) => page.map((run) => run.id)),
+    [[7]],
+  );
+});
+
+test("an unchanged response is served from the cache and costs no rate limit", async () => {
+  github.repos = manyRepos(3);
+  const api = client({ cache: memoryCache() });
+  const read = async () => {
+    const all = [];
+    for await (const page of api.pages("/user/repos", { query: { per_page: 2 } })) all.push(...page);
+    return all;
+  };
+  const first = await read();
+  const remainingAfterFirst = github.remaining;
+  const second = await read();
+  assert.deepEqual(second, first);
+  assert.equal(api.notModified, 2, "both pages came back as 304");
+  assert.equal(github.remaining, remainingAfterFirst);
+});
+
+test("an exhausted rate limit is reported as RateLimitError with the reset time", async () => {
+  github.remaining = 0;
+  await assert.rejects(client().get("/user/repos"), (error: unknown) => {
+    assert.ok(error instanceof RateLimitError);
+    assert.ok(error.resetAt instanceof Date);
+    return true;
+  });
+});
+
+test("the client stops before it eats into the reserve", async () => {
+  github.repos = manyRepos(1);
+  github.remaining = 12;
+  const api = client({ reserve: 10 });
+  await api.get("/user/repos"); // 11 left
+  await api.get("/user/repos"); // 10 left: the reserve is reached
+  await assert.rejects(api.get("/user/repos"), RateLimitError);
+  assert.equal(github.log.length, 2, "the third request was never sent");
+});
+
+test("a 202 answer is retried until the data is ready", async () => {
+  github.repos = manyRepos(1);
+  github.pending202.set("/repos/me/repo-1/stats/commit_activity", 2);
+  const weeks = await client().get<unknown[]>("/repos/me/repo-1/stats/commit_activity", { retryOn202: true });
+  assert.equal(weeks.length, 1);
+  assert.equal(github.log.length, 3);
+});
+
+test("a 202 that never resolves becomes an error instead of a hang", async () => {
+  github.repos = manyRepos(1);
+  github.pending202.set("/repos/me/repo-1/stats/commit_activity", 99);
+  await assert.rejects(
+    client().get("/repos/me/repo-1/stats/commit_activity", { retryOn202: true }),
+    /still computing/,
+  );
+});
+
+test("an API error carries the status and GitHub's message", async () => {
+  await assert.rejects(client().get("/repos/me/missing"), (error: unknown) => {
+    assert.ok(error instanceof GitHubError);
+    assert.equal(error.status, 404);
+    assert.match(error.message, /Not Found/);
+    return true;
+  });
+});
+
+test("send delivers a JSON body and returns the answer", async () => {
+  github.repos = manyRepos(1);
+  const answer = await client().send<{ description: string }>("PATCH", "/repos/me/repo-1", {
+    description: "new",
+  });
+  assert.equal(answer?.description, "new");
+  assert.deepEqual(github.written, [
+    { method: "PATCH", path: "/repos/me/repo-1", body: { description: "new" } },
+  ]);
+});
+
+test("a list that is not a list is an error", async () => {
+  github.repos = manyRepos(1);
+  await assert.rejects(async () => {
+    for await (const page of client().pages("/repos/me/repo-1/actions/runs")) void page;
+  }, /expected a list/);
+});
+
+test("stopping the iteration early sends no further requests", async () => {
+  github.repos = manyRepos(5);
+  for await (const page of client().pages("/user/repos", { query: { per_page: 2 } })) {
+    assert.equal(page.length, 2);
+    break;
+  }
+  assert.equal(github.log.length, 1);
+});
+
+test("a changed response replaces the cached one", async () => {
+  github.repos = manyRepos(1);
+  const api = client({ cache: memoryCache() });
+  await api.get("/user/repos");
+  github.repos = manyRepos(2);
+  assert.equal((await api.get<unknown[]>("/user/repos")).length, 2);
+  assert.equal((await api.get<unknown[]>("/user/repos")).length, 2);
+  assert.equal(api.notModified, 1);
+});
+
+test("Retry-After is a rate limit with its own retry time, even with requests left", async () => {
+  github.failures.set("/user", {
+    status: 403,
+    body: '{"message":"slow down"}',
+    headers: { "retry-after": "60" },
+  });
+  const now = () => 1_000_000;
+  await assert.rejects(client({ now }).get("/user"), (error: unknown) => {
+    assert.ok(error instanceof RateLimitError);
+    assert.equal(error.resetAt?.getTime(), 1_060_000);
+    return true;
+  });
+});
+
+test("requests are sent again once the rate limit has reset", async () => {
+  github.repos = manyRepos(1);
+  github.remaining = 11;
+  let time = Date.now();
+  const api = client({ reserve: 10, now: () => time });
+  await api.get("/user/repos");
+  await assert.rejects(api.get("/user/repos"), RateLimitError);
+  time += 2 * 3_600_000;
+  github.remaining = 5000;
+  await api.get("/user/repos");
+});
+
+test("without retryOn202 the answer is returned as it is", async () => {
+  github.repos = manyRepos(1);
+  github.pending202.set("/repos/me/repo-1/stats/commit_activity", 1);
+  assert.deepEqual(await client().get("/repos/me/repo-1/stats/commit_activity"), {});
+  assert.equal(github.log.length, 1);
+});
+
+test("an error page that is not JSON does not crash the client", async () => {
+  github.failures.set("/user", { status: 502, body: "<html>Bad gateway</html>" });
+  await assert.rejects(client().get("/user"), /502 <html>Bad gateway/);
+});
+
+test("an empty answer to a write is undefined", async () => {
+  github.failures.set("/thing", { status: 204, body: "" });
+  assert.equal(await client().send("DELETE", "/thing"), undefined);
+});
+
+test("the token appears in no error", async () => {
+  const api = new GitHubClient({ token: "very-secret", baseUrl: github.url });
+  await assert.rejects(api.get("/user"), (error: Error) => {
+    assert.doesNotMatch(JSON.stringify(error) + error.message + error.stack, /very-secret/);
+    return true;
+  });
+});
+
+test("a base URL with a path keeps the path", async () => {
+  await assert.rejects(client({ baseUrl: `${github.url}/api/v3/` }).get("/user"));
+  assert.deepEqual(github.log, ["GET /api/v3/user"]);
+});
+
+test("the token is never sent to another server, even when a response links there", async () => {
+  await assert.rejects(client().get("https://evil.example/user"), /Refused to send the token/);
+  const sent: string[] = [];
+  const linking = (url: string) => {
+    sent.push(url);
+    return Promise.resolve(
+      new Response("[]", { headers: { link: '<https://evil.example/next>; rel="next"' } }),
+    );
+  };
+  await assert.rejects(async () => {
+    for await (const page of client({ fetch: linking }).pages("/user/repos")) void page;
+  }, /Refused to send the token/);
+  assert.equal(sent.length, 1);
+});
+
+test("an aborted client sends nothing", async () => {
+  await assert.rejects(client({ signal: AbortSignal.abort() }).get("/user"), { name: "AbortError" });
+  assert.equal(github.log.length, 0);
+});

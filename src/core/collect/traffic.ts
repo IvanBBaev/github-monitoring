@@ -1,0 +1,37 @@
+import type { GitHubClient } from "../github/client.js";
+import type { ApiPath, ApiReferrer, ApiTrafficDay } from "../github/types.js";
+import type { RepoRow, Store } from "../store/store.js";
+
+/** GitHub keeps traffic this many days, today included. */
+const WINDOW_DAYS = 14;
+
+export async function collectTraffic(
+  client: GitHubClient,
+  store: Store,
+  repo: RepoRow,
+  today: string,
+): Promise<void> {
+  const base = `/repos/${repo.fullName}/traffic`;
+  const views = await client.get<{ views: ApiTrafficDay[] }>(`${base}/views`);
+  const clones = await client.get<{ clones: ApiTrafficDay[] }>(`${base}/clones`);
+  const referrers = await client.get<ApiReferrer[]>(`${base}/popular/referrers`);
+  const paths = await client.get<ApiPath[]>(`${base}/popular/paths`);
+
+  const daily = (rows: ApiTrafficDay[]) =>
+    rows.map((row) => ({ day: row.timestamp.slice(0, 10), count: row.count, uniques: row.uniques }));
+  store.transaction(() => {
+    store.putViews(repo.id, daily(views.views));
+    store.putClones(repo.id, daily(clones.clones));
+    store.fillTrafficGaps(repo.id, finishedDays(today));
+    store.putReferrers(repo.id, today, referrers);
+    store.putPaths(repo.id, today, paths);
+  });
+}
+
+/** The days of the window that are over. Today is not: no visits yet is not the same as none. */
+function finishedDays(today: string): string[] {
+  const midnight = Date.parse(`${today}T00:00:00Z`);
+  return Array.from({ length: WINDOW_DAYS - 1 }, (_, index) =>
+    new Date(midnight - (index + 1) * 86_400_000).toISOString().slice(0, 10),
+  );
+}

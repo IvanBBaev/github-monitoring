@@ -10,6 +10,7 @@ export async function collectRuns(
   repo: RepoRow,
   maxPages: number,
   today: string,
+  checkActive: () => void,
 ): Promise<void> {
   const marker = `runs.deep.${repo.id}`;
   const midnight = Date.parse(today);
@@ -21,6 +22,7 @@ export async function collectRuns(
   for await (const page of client.pages<ApiRun>(`/repos/${repo.fullName}/actions/runs`, {
     itemsKey: "workflow_runs",
   })) {
+    checkActive();
     const runs = page.map((run) => toRow(repo.id, run));
     fetched.push(...runs);
     if (++pages >= maxPages) break;
@@ -33,6 +35,7 @@ export async function collectRuns(
   // Written only once the walk is over. Storing page by page would leave a hole when a later page
   // fails: the next collection would find page one unchanged and never look further.
   store.transaction(() => {
+    checkActive();
     for (const run of fetched) if (!store.hasRun(run)) store.putRun(run);
     if (deep) store.setMeta(marker, today);
   });

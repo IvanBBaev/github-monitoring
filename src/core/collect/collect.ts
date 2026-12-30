@@ -100,15 +100,19 @@ export async function collect(
   const before = { requests: client.requests, notModified: client.notModified };
 
   const stopped = (): boolean => result.rateLimited || result.aborted || result.budgetReached === true;
+  const checkActive = () => {
+    options.signal?.throwIfAborted();
+    if (lockLost || !lock.isOwner()) {
+      result.aborted = true;
+      throw new Error("another process took over the collection while this one was asleep");
+    }
+  };
   /** Runs one unit of work. Returns whether it succeeded. */
   const attempt = async (repo: string, area: string, work: () => Promise<void>): Promise<boolean> => {
     if (options.signal?.aborted) result.aborted = true;
     if (stopped()) return false;
     try {
-      if (lockLost) {
-        result.aborted = true;
-        throw new Error("another process took over the collection while this one was asleep");
-      }
+      checkActive();
       await work();
       return true;
     } catch (error) {
@@ -128,11 +132,17 @@ export async function collect(
 
   try {
     const journal = backfill ? ["repos", "backfill.runs"] : areas;
-    const collectionId = store.startCollection(stamp, options.source, journal);
+    const collectionId = store.transaction(() =>
+      lock.isOwner() ? store.startCollection(stamp, options.source, journal) : undefined,
+    );
+    if (collectionId === undefined) {
+      result.aborted = true;
+      return result;
+    }
     const creationDates = backfill ? new Map<number, string>() : undefined;
     const ready =
-      (await attempt("*", "account", () => checkAccount(client, store))) &&
-      (await attempt("*", "repos", () => collectRepos(client, store, stamp, creationDates)));
+      (await attempt("*", "account", () => checkAccount(client, store, checkActive))) &&
+      (await attempt("*", "repos", () => collectRepos(client, store, stamp, checkActive, creationDates)));
 
     const visible = store.listRepos().filter((repo) => !repo.gone);
     result.repos = visible.length;
@@ -151,13 +161,6 @@ export async function collect(
         options.onProgress?.({ repo: repo.fullName, done: index, total: selected.length });
         if (backfill) {
           const created = creationDates?.get(repo.id);
-          const checkActive = () => {
-            options.signal?.throwIfAborted();
-            if (lockLost || !lock.isOwner()) {
-              result.aborted = true;
-              throw new Error("another process took over the collection during backfill");
-            }
-          };
           const ok = await attempt(repo.fullName, "runs", () =>
             backfillRuns(client, store, repo, created, today, backfill, checkActive),
           );
@@ -167,30 +170,38 @@ export async function collect(
         }
         // GitHub serves traffic only to users with push access; asking without it is a wasted 403.
         if (areas.includes("traffic") && repo.canPush) {
-          await attempt(repo.fullName, "traffic", () => collectTraffic(client, store, repo, today));
+          await attempt(repo.fullName, "traffic", () =>
+            collectTraffic(client, store, repo, today, checkActive),
+          );
         }
         if (areas.includes("runs")) {
           await attempt(repo.fullName, "runs", () =>
-            collectRuns(client, store, repo, options.maxRunPages ?? 10, today),
+            collectRuns(client, store, repo, options.maxRunPages ?? 10, today, checkActive),
           );
         }
         if (areas.includes("workflows")) {
-          await attempt(repo.fullName, "workflows", () => collectWorkflows(client, store, repo));
+          await attempt(repo.fullName, "workflows", () => collectWorkflows(client, store, repo, checkActive));
         }
         if (stopped()) break;
         result.collected++;
       }
     }
 
-    store.pruneCache(new Date(Date.now() - CACHE_DAYS * 86_400_000).toISOString());
     result.requests = client.requests - before.requests;
     result.notModified = client.notModified - before.notModified;
-    if (client.rateLimit) {
-      const { limit, remaining, resetAt } = client.rateLimit;
-      store.setMeta("rate_limit", JSON.stringify({ limit, remaining, resetAt: resetAt.toISOString() }));
-    }
-    // An aborted collection keeps finished_at empty, which reads as "did not finish".
-    if (!result.aborted) store.finishCollection(collectionId, now().toISOString(), result);
+    store.transaction(() => {
+      if (lockLost || !lock.isOwner()) {
+        result.aborted = true;
+        return;
+      }
+      store.pruneCache(new Date(Date.now() - CACHE_DAYS * 86_400_000).toISOString());
+      if (client.rateLimit) {
+        const { limit, remaining, resetAt } = client.rateLimit;
+        store.setMeta("rate_limit", JSON.stringify({ limit, remaining, resetAt: resetAt.toISOString() }));
+      }
+      // An aborted collection keeps finished_at empty, which reads as "did not finish".
+      if (!result.aborted) store.finishCollection(collectionId, now().toISOString(), result);
+    });
     return result;
   } finally {
     clearInterval(heartbeat);

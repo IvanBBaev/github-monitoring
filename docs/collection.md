@@ -66,6 +66,8 @@ where `owner` is a random id of the process.
   2 minutes, write own value. Otherwise fail.
 - While collecting, a timer refreshes `heartbeatAt` every 30 seconds. If the lock turns out to
   belong to someone else (this process slept too long), the collection stops.
+- Each collector also checks ownership between pages and inside the transaction that saves
+  the result. A response that arrives after a takeover cannot replace the new owner's data.
 - Release: delete the key if `owner` is still ours.
 - A lock taken on this machine by a process that no longer exists is taken over at once; any
   other crashed owner blocks the others for at most 2 minutes.

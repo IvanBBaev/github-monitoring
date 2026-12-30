@@ -574,6 +574,54 @@ test("only the requested areas and repositories are collected", async () => {
   assert.deepEqual(result.errors, [{ repo: "me/typo", area: "repos", message: "not found, or not tracked" }]);
 });
 
+test("a collector that wakes up after a takeover cannot start a newer journal entry", async () => {
+  const result = await run({
+    now: () => {
+      store.setMeta("lock", JSON.stringify({ owner: "replacement" }));
+      store.startCollection(now().toISOString(), "extension", ["repos"]);
+      return now();
+    },
+  });
+  assert.equal(result.aborted, true);
+  assert.equal(github.log.length, 0);
+  assert.equal(store.lastCollection()?.source, "extension");
+});
+
+test("a takeover before the next area stops requests and preserves the new owner's metadata", async () => {
+  const onProgress = () => {
+    store.setMeta("lock", JSON.stringify({ owner: "replacement" }));
+    store.setMeta("rate_limit", "replacement");
+  };
+  const result = await run({ onProgress });
+  assert.equal(result.aborted, true);
+  assert.equal(result.collected, 0);
+  assert.match(result.errors[0]?.message ?? "", /took over/);
+  assert.equal(github.requestsTo("/repos/me/app"), 0);
+  assert.equal(store.getMeta("rate_limit"), "replacement");
+  assert.equal(store.lastCollection()?.finishedAt, null);
+});
+
+test("a takeover during the last traffic request cannot replace a newer snapshot", async () => {
+  const client = new GitHubClient({
+    token: "test-token",
+    baseUrl: github.url,
+    fetch: async (url, init) => {
+      const response = await fetch(url, init);
+      if (response.url.endsWith("/traffic/popular/paths")) {
+        store.setMeta("lock", JSON.stringify({ owner: "replacement" }));
+        store.putViews(1, [{ day: "2026-12-29", count: 99, uniques: 9 }]);
+      }
+      return response;
+    },
+  });
+  const result = await collect(client, store, { source: "cli", now });
+  assert.equal(result.aborted, true);
+  assert.equal(result.errors[0]?.area, "traffic");
+  assert.equal(github.requestsTo("/actions/runs"), 0);
+  assert.deepEqual(store.query("SELECT views FROM traffic_daily"), [{ views: 99 }]);
+  assert.equal(store.getMeta("lock"), JSON.stringify({ owner: "replacement" }));
+});
+
 test("a second collector is turned away while the first one is alive", async () => {
   const other = new CollectionLock(store);
   assert.equal(other.take(), true);

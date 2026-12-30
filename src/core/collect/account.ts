@@ -6,7 +6,11 @@ import type { Store } from "../store/store.js";
  * One store belongs to one account: another account sees other repositories and permissions, and
  * would mark the first one's repositories as gone. The numeric id decides, so a renamed login passes.
  */
-export async function checkAccount(client: GitHubClient, store: Store): Promise<void> {
+export async function checkAccount(
+  client: GitHubClient,
+  store: Store,
+  checkActive: () => void,
+): Promise<void> {
   const user = await client.get<ApiUser>("/user");
   const id = store.getMeta("account_id");
   const host = store.getMeta("account_host");
@@ -17,6 +21,7 @@ export async function checkAccount(client: GitHubClient, store: Store): Promise<
     );
   }
   store.transaction(() => {
+    checkActive();
     store.setMeta("account_id", String(user.id));
     store.setMeta("account_login", user.login);
     store.setMeta("account_host", client.host);

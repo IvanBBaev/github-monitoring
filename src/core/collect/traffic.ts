@@ -10,16 +10,21 @@ export async function collectTraffic(
   store: Store,
   repo: RepoRow,
   today: string,
+  checkActive: () => void,
 ): Promise<void> {
   const base = `/repos/${repo.fullName}/traffic`;
   const views = await client.get<{ views: ApiTrafficDay[] }>(`${base}/views`);
+  checkActive();
   const clones = await client.get<{ clones: ApiTrafficDay[] }>(`${base}/clones`);
+  checkActive();
   const referrers = await client.get<ApiReferrer[]>(`${base}/popular/referrers`);
+  checkActive();
   const paths = await client.get<ApiPath[]>(`${base}/popular/paths`);
 
   const daily = (rows: ApiTrafficDay[]) =>
     rows.map((row) => ({ day: row.timestamp.slice(0, 10), count: row.count, uniques: row.uniques }));
   store.transaction(() => {
+    checkActive();
     store.putViews(repo.id, daily(views.views));
     store.putClones(repo.id, daily(clones.clones));
     store.fillTrafficGaps(repo.id, finishedDays(today));

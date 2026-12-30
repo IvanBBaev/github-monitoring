@@ -52,7 +52,7 @@ export class CollectionLock {
     });
   }
 
-  /** Check ownership inside the transaction that publishes a completed month. */
+  /** Check ownership inside the transaction that publishes collected data. */
   isOwner(): boolean {
     return this.#read()?.owner === this.#owner;
   }

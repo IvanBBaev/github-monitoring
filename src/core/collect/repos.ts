@@ -7,16 +7,19 @@ export async function collectRepos(
   client: GitHubClient,
   store: Store,
   stamp: string,
+  checkActive: () => void,
   creationDates?: Map<number, string>,
 ): Promise<void> {
   const listed: ApiRepo[] = [];
   for await (const page of client.pages<ApiRepo>("/user/repos", {
     query: { affiliation: "owner,collaborator,organization_member", sort: "full_name" },
   })) {
+    checkActive();
     listed.push(...page);
   }
   // Written only after the whole list arrived: a half-read list must not mark repositories gone.
   store.transaction(() => {
+    checkActive();
     for (const repo of listed) {
       creationDates?.set(repo.id, repo.created_at);
       store.upsertRepo(

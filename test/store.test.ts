@@ -80,6 +80,29 @@ test("setTracked ignores case and returns the names it does not know", () => {
   assert.equal(store.listRepos()[0]?.tracked, false);
 });
 
+test("tracking a reused name preserves the original repository's choice when it returns", () => {
+  const store = new Store(":memory:");
+  try {
+    store.trackNew = false;
+    store.upsertRepo(repo, "first");
+    store.upsertRepo({ ...repo, id: 2, fullName: "me/old" }, "first");
+    const replacement = { ...repo, id: 3, fullName: "me/app" };
+    store.upsertRepo(replacement, "second");
+    store.markGone("second");
+
+    assert.deepEqual(store.setTracked(["ME/APP", "Me/Old"], true), ["Me/Old"]);
+    store.upsertRepo({ ...repo, fullName: "me/renamed" }, "third");
+    store.upsertRepo(replacement, "third");
+    store.markGone("third");
+    const tracked = new Map(store.listRepos().map((row) => [row.id, row.tracked]));
+    assert.equal(tracked.get(1), false);
+    assert.equal(tracked.get(2), false);
+    assert.equal(tracked.get(3), true);
+  } finally {
+    store.close();
+  }
+});
+
 test("views and clones do not overwrite each other, and an uncollected value stays NULL", () => {
   const store = new Store(":memory:");
   store.putViews(1, [{ day: "2026-12-01", count: 5, uniques: 2 }]);

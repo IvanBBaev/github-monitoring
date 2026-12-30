@@ -283,7 +283,10 @@ export class Store implements HttpCache {
       this.#db.prepare("UPDATE repos SET tracked = ?").run(flag(tracked));
       return [];
     }
-    const update = this.#db.prepare("UPDATE repos SET tracked = ? WHERE full_name = ? COLLATE NOCASE");
+    // A name can be reused while a previous repository still has history under it.
+    const update = this.#db.prepare(
+      "UPDATE repos SET tracked = ? WHERE gone = 0 AND full_name = ? COLLATE NOCASE",
+    );
     return names.filter((name) => update.run(flag(tracked), name).changes === 0);
   }
 

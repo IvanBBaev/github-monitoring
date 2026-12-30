@@ -91,9 +91,10 @@ github-monitoring repos untrack <owner/name>... or --all
 github-monitoring repos auto <on|off>           whether new repositories start tracked
 ```
 
-Names match case-insensitively. An unknown name prints `Not found: <name>` and the exit code
-is 1; the known names are still applied. `track`/`untrack` with neither names nor `--all`,
-or with both, is a usage error.
+Names match the current repository list case-insensitively. If a name is reused, the
+previous repository keeps its tracking choice. An unknown or disappeared name prints
+`Not found: <name>` and the exit code is 1. Known names are still applied.
+`track`/`untrack` with neither names nor `--all`, or with both, is a usage error.
 
 Repeated names count once, keeping the spelling of the first occurrence. With `--json`,
 `track` and `untrack` print one object with `action`, `names` (the requested names or

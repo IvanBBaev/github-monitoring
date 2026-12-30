@@ -30,6 +30,8 @@ export interface FakeRepo {
   referrers?: { referrer: string; count: number; uniques: number }[];
   paths?: { path: string; title: string; count: number; uniques: number }[];
   runs?: FakeRun[];
+  /** Explicit responses for histories that change between date windows. */
+  runWindows?: Record<string, { total: number; runs: FakeRun[] }>;
   workflows?: { id: number; name: string; path: string; state: string }[];
 }
 
@@ -41,6 +43,8 @@ export class FakeGitHub {
   failures = new Map<string, { status: number; body: string; headers?: Record<string, string> }>();
   /** Page number of the repository list that fails with a 500. */
   failRepoPage: number | undefined;
+  /** Return total_count but end a filtered workflow list after its first page. */
+  truncateRunPages = false;
   /** Every request received, as "METHOD /path?query". */
   log: string[] = [];
   remaining = 5000;
@@ -113,6 +117,7 @@ export class FakeGitHub {
         next.searchParams.set("page", String(page + 1));
         headers["link"] = `<${next.toString()}>; rel="next"`;
       }
+      if (this.truncateRunPages && url.searchParams.has("created")) delete headers["link"];
     }
     const etag = `"${createHash("sha1").update(JSON.stringify(body)).digest("hex")}"`;
     // Like GitHub, a conditional request that matches costs nothing.
@@ -159,6 +164,13 @@ export class FakeGitHub {
       case "/actions/workflows":
         return { status: 200, list: repo.workflows ?? [], wrap: "workflows" };
       case "/actions/runs": {
+        const window = repo.runWindows?.[url.searchParams.get("created") ?? ""];
+        if (window) {
+          return {
+            status: 200,
+            body: { total_count: window.total, workflow_runs: window.runs.map(apiRun) },
+          };
+        }
         const [from, to] = url.searchParams.get("created")?.split("..") ?? [];
         const runs = (repo.runs ?? [])
           .filter((run) => {

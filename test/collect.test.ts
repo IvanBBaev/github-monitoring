@@ -16,6 +16,7 @@ beforeEach(() => {
   github.remaining = 5000;
   github.failures.clear();
   github.failRepoPage = undefined;
+  github.truncateRunPages = false;
   github.user = { id: 1, login: "me" };
   github.repos = [
     {
@@ -105,6 +106,43 @@ test("backfill isolates a missing creation date and a corrupt marker without gue
   assert.equal(github.requestsTo("/actions/runs"), 0);
 });
 
+test("backfill refuses an impossible repository date before requesting history", async () => {
+  github.repos[0]!.created_at = "2026-02-30T00:00:00Z";
+  const result = await run({ repos: ["me/app"], backfill: { since: "2026-12" } });
+  assert.match(result.errors[0]?.message ?? "", /creation date/);
+  assert.equal(github.requestsTo("/actions/runs"), 0);
+  assert.equal(store.getMeta("backfill.runs.1"), undefined);
+});
+
+test("repository and run timestamps with offsets use their UTC day across a month boundary", async () => {
+  const repo = github.repos[0]!;
+  repo.created_at = "2026-03-01T00:30:00+02:00";
+  repo.runWindows = {
+    "2026-02-28..2026-02-28": { total: 1, runs: [{ id: 11, created_at: "2026-03-01T00:45:00+02:00" }] },
+  };
+  const result = await run({
+    now: () => new Date("2026-02-28T23:59:59Z"),
+    repos: ["me/app"],
+    backfill: {},
+  });
+  assert.deepEqual(result.errors, []);
+  assert.equal(store.counts().runs, 1);
+  assert.equal(store.getMeta("backfill.runs.1"), "2026-02");
+});
+
+test("an out-of-window UTC instant or invalid run timestamp preserves the previous checkpoint", async () => {
+  const repo = github.repos[0]!;
+  repo.created_at = "2026-02-28T00:00:00Z";
+  store.setMeta("backfill.runs.1", "2026-03");
+  for (const created_at of ["2026-02-28T23:59:59-01:00", "2026-02-28T24:00:00Z"]) {
+    repo.runWindows = { "2026-02-28..2026-02-28": { total: 1, runs: [{ id: 11, created_at }] } };
+    const result = await run({ repos: ["me/app"], backfill: {} });
+    assert.match(result.errors[0]?.message ?? "", /outside requested range|Invalid workflow run creation/);
+    assert.equal(store.getMeta("backfill.runs.1"), "2026-03");
+    assert.equal(store.counts().runs, 0);
+  }
+});
+
 test("backfill stops after a lock takeover without touching the next month", async () => {
   const onMonth = () => store.setMeta("lock", JSON.stringify({ owner: "replacement" }));
   const result = await run({ backfill: { onMonth }, repos: ["me/app"] });
@@ -113,6 +151,49 @@ test("backfill stops after a lock takeover without touching the next month", asy
   assert.equal(store.getMeta("lock"), JSON.stringify({ owner: "replacement" }));
   assert.equal(store.getMeta("backfill.runs.1"), "2026-12");
   assert.equal(github.requestsTo("/actions/runs"), 1);
+});
+
+test("backfill recovers a truncated month by splitting it at adjacent UTC days", async () => {
+  github.truncateRunPages = true;
+  github.repos[0]!.runs = Array.from({ length: 101 }, (_, i) => ({
+    id: i + 1,
+    created_at: i < 50 ? "2026-12-15T23:59:59Z" : "2026-12-16T00:00:00Z",
+  }));
+  const result = await run({ repos: ["me/app"], backfill: { since: "2026-12" } });
+  assert.deepEqual(result.errors, []);
+  assert.equal(github.requestsTo("created=2026-12-16..2026-12-30"), 1);
+  assert.equal(github.requestsTo("created=2026-12-01..2026-12-15"), 1);
+  assert.equal(store.counts().runs, 101);
+  assert.equal(store.getMeta("backfill.runs.1"), "2026-12");
+});
+
+test("backfill rejects a replaced run even when the split counts still add up", async () => {
+  const repo = github.repos[0]!;
+  const older = "2026-12-29T00:00:00Z";
+  const newer = "2026-12-30T00:00:00Z";
+  repo.created_at = older;
+  repo.runWindows = {
+    "2026-12-29..2026-12-30": { total: 2, runs: [{ id: 11, created_at: newer }] },
+    "2026-12-30..2026-12-30": { total: 1, runs: [{ id: 12, created_at: newer }] },
+    "2026-12-29..2026-12-29": { total: 1, runs: [{ id: 13, created_at: older }] },
+  };
+  const result = await run({ repos: ["me/app"], backfill: {} });
+  assert.match(result.errors[0]?.message ?? "", /Workflow history changed/);
+  assert.equal(github.requestsTo("/actions/runs"), 3);
+  assert.equal(store.getMeta("backfill.runs.1"), undefined);
+  assert.equal(store.counts().runs, 0);
+});
+
+test("a truncated single day leaves the whole month pending", async () => {
+  github.truncateRunPages = true;
+  github.repos[0]!.runs = Array.from({ length: 101 }, (_, i) => ({
+    id: i + 1,
+    created_at: "2026-12-01T10:00:00Z",
+  }));
+  const result = await run({ repos: ["me/app"], backfill: { since: "2026-12" } });
+  assert.match(result.errors[0]?.message ?? "", /Incomplete workflow history for 2026-12-01\.\.2026-12-01/);
+  assert.equal(store.getMeta("backfill.runs.1"), undefined);
+  assert.equal(store.counts().runs, 0);
 });
 
 test("a collection stores repositories, snapshots, traffic and workflow runs", async () => {

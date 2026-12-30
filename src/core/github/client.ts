@@ -46,6 +46,8 @@ export interface GetOptions {
 export interface PageOptions extends GetOptions {
   /** Some lists are wrapped in an object, for example `{ workflow_runs: [...] }`. */
   itemsKey?: string;
+  /** For callers that must detect a list cut short despite having no next link. */
+  onTotalCount?: (value: unknown) => void;
 }
 
 export type WriteMethod = "POST" | "PATCH" | "PUT" | "DELETE";
@@ -148,6 +150,7 @@ export class GitHubClient {
       if (!Array.isArray(items)) {
         throw new GitHubError(response.status, "GET", url, "expected a list in the response");
       }
+      options.onTotalCount?.((response.data as Record<string, unknown>)["total_count"]);
       yield items as T[];
       url = response.next;
     }

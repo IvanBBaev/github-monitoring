@@ -420,12 +420,23 @@ export class Store implements HttpCache {
   }
 
   putRun(run: RunInput): void {
+    // A backfill or an overlapping page can arrive after a newer observation of the same run.
     this.#db
       .prepare(
-        `INSERT OR REPLACE INTO workflow_runs
+        `INSERT INTO workflow_runs
            (id, repo_id, workflow_id, name, head_branch, head_sha, event, status, conclusion,
             run_attempt, created_at, run_started_at, updated_at, html_url)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           repo_id = excluded.repo_id, workflow_id = excluded.workflow_id, name = excluded.name,
+           head_branch = excluded.head_branch, head_sha = excluded.head_sha, event = excluded.event,
+           status = excluded.status, conclusion = excluded.conclusion, run_attempt = excluded.run_attempt,
+           created_at = excluded.created_at, run_started_at = excluded.run_started_at,
+           updated_at = excluded.updated_at, html_url = excluded.html_url
+         WHERE excluded.run_attempt > run_attempt
+            OR (excluded.run_attempt = run_attempt
+                AND COALESCE(julianday(excluded.updated_at), -1) >= COALESCE(julianday(updated_at), -1)
+                AND (status IS NOT 'completed' OR excluded.status IS 'completed'))`,
       )
       .run(
         run.id,

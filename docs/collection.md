@@ -108,6 +108,8 @@ where `owner` is a random id of the process.
 - A re-run changes `run_attempt` and `updated_at`, so a re-run of a recent run is picked up.
   A re-run of a run older than the first unchanged page is missed; the weekly deep pass
   (below) repairs that.
+- Both collection and backfill keep the highest attempt seen for a run. Within that attempt
+  an older update is ignored and a completed run cannot move back to an active state.
 - The page cap bounds the first collection of a busy repository to 1 000 runs. Older history
   comes from **backfill**.
 

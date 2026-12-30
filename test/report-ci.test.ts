@@ -94,6 +94,41 @@ test("the store returns only completed attempts for the selected repositories, w
   }
 });
 
+test("an older result cannot replace a re-run, even with a later update timestamp", () => {
+  const latest = run(1, 2, { runAttempt: 2 });
+  seed(latest);
+  const store = new Store(db);
+  try {
+    store.putRun(run(1, 1, { conclusion: "failure" }));
+    assert.deepEqual(store.completedRuns([1]), [latest]);
+    const queued = { ...latest, runAttempt: 3, status: "queued", conclusion: null };
+    store.putRun(queued);
+    assert.ok(store.hasRun(queued));
+    assert.deepEqual(store.completedRuns([1]), []);
+  } finally {
+    store.close();
+  }
+});
+
+test("updates to one attempt use UTC instants and preserve completion on a tie", () => {
+  const final = run(1, 1, {
+    createdAt: "2026-02-28T23:00:00Z",
+    runStartedAt: "2026-02-28T23:02:00Z",
+    updatedAt: "2026-02-28T23:30:00-01:00",
+  });
+  const active = { ...final, status: "in_progress", conclusion: null };
+  seed(active, final);
+  const store = new Store(db);
+  try {
+    store.putRun({ ...final, updatedAt: "2026-03-01T00:15:00Z", conclusion: "failure" });
+    assert.ok(store.hasRun(final));
+    store.putRun({ ...active, updatedAt: "2026-03-01T00:30:00Z" });
+    assert.ok(store.hasRun(final));
+  } finally {
+    store.close();
+  }
+});
+
 test("the default JSON report matches the metric, including a red workflow before the range", async () => {
   const old = run(1, 45, { conclusion: "failure" });
   const active = run(2, 1, { workflowId: 20, runAttempt: 2 });

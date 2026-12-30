@@ -25,7 +25,7 @@ export function inspectStore(path: string): StoreInspection {
         return { schema, expected, fix: "Choose an initialized github-monitoring store with --db." };
       }
       // An unrelated database can have the same user_version. Check the catalog only.
-      const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all();
+      const tables = db.prepare("SELECT lower(name) AS name FROM sqlite_schema WHERE type = 'table'").all();
       const names = new Set(tables.map((row) => row["name"]));
       const required = new Map<string, string[]>([
         ["meta", ["key", "value"]],

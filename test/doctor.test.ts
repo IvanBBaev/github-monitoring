@@ -141,3 +141,18 @@ test("a damaged store gives a local fix without dumping its contents", async () 
   assert.match(result.err, /SQLite store/);
   assert.doesNotMatch(result.out + result.err, /synthetic invalid file/);
 });
+
+test("doctor recognizes a restored store with mixed-case table identifiers", async () => {
+  const path = join(directory, "mixed-case.db");
+  new Store(path).close();
+  const db = new DatabaseSync(path);
+  db.exec("ALTER TABLE traffic_daily RENAME TO temp_daily");
+  db.exec("ALTER TABLE temp_daily RENAME TO Traffic_Daily");
+  db.close();
+  const bytes = readFileSync(path);
+  const result = await doctor(path, "--json");
+  assert.equal(result.code, 0);
+  assert.equal(result.err, "");
+  assert.equal((JSON.parse(result.out) as { ok: boolean }).ok, true);
+  assert.deepEqual(readFileSync(path), bytes);
+});

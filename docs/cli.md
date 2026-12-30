@@ -154,7 +154,8 @@ github-monitoring doctor [--db <path>] [--json]
 ```
 
 The offline checks report the Node version, whether the store opens read-only, its schema
-version and the presence of the required tables. The command never creates a missing store
+version and the presence of the required tables and columns. A missing column is reported
+by its expected name before suggesting a migration. The command never creates a missing store
 or upgrades an older schema. It exits 1 on a failed check and suggests a fix. JSON output
 includes `offline`, `ok`, `node` and `store`. Each check has a nullable `fix` field.
 

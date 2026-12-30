@@ -1,3 +1,4 @@
+import { exportFields, exportTables } from "./export.js";
 import { MIGRATIONS } from "./migrations.js";
 
 export interface StoreInspection {
@@ -26,20 +27,30 @@ export function inspectStore(path: string): StoreInspection {
       // An unrelated database can have the same user_version. Check the catalog only.
       const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all();
       const names = new Set(tables.map((row) => row["name"]));
-      const required = [
-        "meta",
-        "http_cache",
-        "repos",
-        "repo_snapshots",
-        "traffic_daily",
-        "traffic_referrers",
-        "traffic_paths",
-        "workflow_runs",
-        "collections",
-      ];
-      if (schema >= 2) required.push("workflows");
-      if (required.some((name) => !names.has(name))) {
+      const required = new Map<string, string[]>([
+        ["meta", ["key", "value"]],
+        ["http_cache", ["url", "etag", "body", "next", "used_at"]],
+        [
+          "collections",
+          "id started_at finished_at source areas requests not_modified rate_limited errors".split(" "),
+        ],
+      ]);
+      for (const table of exportTables) {
+        if (table !== "workflows" || schema >= 2) required.set(table, exportFields(table));
+      }
+      if ([...required.keys()].some((name) => !names.has(name))) {
         return { schema, expected, fix: "Missing tables. Check --db or restore a complete backup." };
+      }
+      // Check the columns of the declared schema before suggesting a migration.
+      // SQLite matches ASCII identifiers case-insensitively. Report only known names.
+      const columns = db.prepare("SELECT lower(name) AS name FROM pragma_table_info(?)");
+      for (const [table, fields] of required) {
+        const found = new Set(columns.all(table).map((row) => row["name"]));
+        const missing = fields.find((field) => !found.has(field));
+        if (missing) {
+          const fix = `Missing column ${table}.${missing}. Check --db or restore a complete backup.`;
+          return { schema, expected, fix };
+        }
       }
       if (schema < expected) {
         return { schema, expected, fix: "Back up the store, then run status to migrate it." };

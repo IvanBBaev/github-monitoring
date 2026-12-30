@@ -99,6 +99,40 @@ test("doctor distinguishes a future schema, missing tables and uninitialized fil
   }
 });
 
+test("doctor finds missing columns before accepting a store or recommending migration", async () => {
+  for (const [version, table, field] of [
+    [1, "collections", "finished_at"],
+    [MIGRATIONS.length, "workflows", "state"],
+    [MIGRATIONS.length, "traffic_daily", "clones"],
+  ] as const) {
+    const path = join(directory, `missing-${field}.db`);
+    const db = new DatabaseSync(path);
+    for (const sql of MIGRATIONS.slice(0, version)) db.exec(sql);
+    db.exec(`PRAGMA user_version = ${version}`);
+    db.exec(`ALTER TABLE ${table} RENAME COLUMN ${field} TO unrelated_field`);
+    db.close();
+    const bytes = readFileSync(path);
+    const result = await doctor(path, "--json");
+    assert.equal(result.code, 1);
+    assert.equal(result.err, "");
+    assert.ok(result.out.includes(`Missing column ${table}.${field}`));
+    assert.doesNotMatch(result.out, /unrelated_field|run status to migrate/);
+    assert.deepEqual(readFileSync(path), bytes);
+  }
+});
+
+test("extra columns do not make a compatible store fail inspection", async () => {
+  const path = join(directory, "extra.db");
+  new Store(path).close();
+  const db = new DatabaseSync(path);
+  db.exec("ALTER TABLE repos ADD COLUMN optional_field TEXT");
+  db.close();
+  const result = await doctor(path);
+  assert.equal(result.code, 0);
+  assert.equal(result.err, "");
+  assert.doesNotMatch(result.out, /optional_field/);
+});
+
 test("a damaged store gives a local fix without dumping its contents", async () => {
   const path = join(directory, "broken.db");
   writeFileSync(path, "synthetic invalid file");

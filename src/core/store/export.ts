@@ -43,10 +43,14 @@ const tables = {
 
 export const exportTables = Object.keys(tables) as (keyof typeof tables)[];
 
+export function exportFields(table: keyof typeof tables) {
+  return tables[table].columns.split(" ");
+}
+
 export function exportRows(store: Store, table: keyof typeof tables, ids: number[], since: string) {
-  const { columns, date, order } = tables[table];
+  const { date, order } = tables[table];
   if (since && date === null) throw new RangeError("The workflow list has no date column.");
-  const fields = columns.split(" ");
+  const fields = exportFields(table);
   const key = table === "repos" ? "id" : "repo_id";
   const filter = since ? `AND ${date} >= ?` : "";
   const rows = store.query(

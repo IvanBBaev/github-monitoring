@@ -26,6 +26,8 @@ Commands:
   status                      Show what is stored and how the last collection went
   doctor                      Check Node and the local store schema offline, without migration
   report overview             Show CI, last push, open issues and PRs, stars and views per repository
+    --sort <column>             ci (default), repo, red, pushed, issues, stars, change, views or snapshot
+    --order <direction>         asc (default) or desc, missing observations last
     --range <range>             14d, 30d (default), 90d, 1y or all
     --repo <owner/name>         Select a repository by name; can be repeated
     --csv                       Print a table instead of text or JSON
@@ -66,7 +68,7 @@ const COMMAND_OPTIONS: Record<string, string[]> = {
   backfill: ["repo", "since", "budget"],
   doctor: [],
   export: ["repo", "format", "since", "csv"],
-  report: ["range", "by", "repo", "csv", "no-fail"],
+  report: ["range", "by", "repo", "csv", "no-fail", "sort", "order"],
   status: [],
   repos: ["all"],
 };
@@ -99,6 +101,8 @@ async function run(argv: string[], io: Io): Promise<number> {
       budget: { type: "string", multiple: true },
       range: { type: "string", multiple: true },
       by: { type: "string", multiple: true },
+      sort: { type: "string", multiple: true },
+      order: { type: "string", multiple: true },
       csv: { type: "boolean" },
       "no-fail": { type: "boolean" },
       quiet: { type: "boolean" },

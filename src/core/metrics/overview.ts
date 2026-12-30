@@ -5,6 +5,19 @@ import { reportWindow, type ReportRange } from "./range.js";
 
 const running = new Set(["requested", "queued", "pending", "waiting", "in_progress"]);
 const priority = { red: 0, running: 1, green: 2, none: 3 };
+export const overviewColumns = [
+  "ci",
+  "repo",
+  "red",
+  "pushed",
+  "issues",
+  "stars",
+  "change",
+  "views",
+  "snapshot",
+] as const;
+type OverviewColumn = (typeof overviewColumns)[number];
+type Direction = "asc" | "desc";
 
 export function overviewStart(range: ReportRange, now: Date) {
   return range === "all" ? null : new Date(reportWindow(range, now).from).toISOString().slice(0, 10);
@@ -15,6 +28,8 @@ export function overviewReport(
   repos: readonly RepoRow[],
   range: ReportRange,
   now: Date,
+  sort: OverviewColumn = "ci",
+  order: Direction = "asc",
 ) {
   const grouped = new Map<number, OverviewRow[]>();
   for (const row of rows) {
@@ -47,6 +62,30 @@ export function overviewReport(
       views: latest?.views ?? null,
     };
   });
-  repositories.sort((a, b) => priority[a.ci] - priority[b.ci] || a.repo.localeCompare(b.repo, "en"));
+  type Row = (typeof repositories)[number];
+  const column: Record<OverviewColumn, (row: Row) => string | number | null> = {
+    ci: (row) => priority[row.ci],
+    repo: (row) => row.repo,
+    red: (row) => row.redWorkflows,
+    pushed: (row) => (row.pushedAt === null ? null : Date.parse(row.pushedAt)),
+    issues: (row) => row.issuesAndPullRequests,
+    stars: (row) => row.stars,
+    change: (row) => row.starChange,
+    views: (row) => row.views,
+    snapshot: (row) => row.snapshotDay,
+  };
+  const key = column[sort];
+  repositories.sort((a, b) => {
+    const left = key(a);
+    const right = key(b);
+    // Keep missing observations last and break ties by name in either direction.
+    if (left === null && right !== null) return 1;
+    if (right === null && left !== null) return -1;
+    const comparison =
+      typeof left === "number" && typeof right === "number"
+        ? left - right
+        : String(left).localeCompare(String(right), "en");
+    return (order === "desc" ? -comparison : comparison) || a.repo.localeCompare(b.repo, "en");
+  });
   return { range, from: overviewStart(range, now), through: now.toISOString().slice(0, 10), repositories };
 }

@@ -1,6 +1,6 @@
 import { csvCell, repoNames, selectRepos } from "../report-options.js";
 import { ciReport, type Stats } from "../../core/metrics/ci.js";
-import { overviewReport, overviewStart } from "../../core/metrics/overview.js";
+import { overviewColumns, overviewReport, overviewStart } from "../../core/metrics/overview.js";
 import { overviewRows } from "../../core/store/overview.js";
 import { reportWindow } from "../../core/metrics/range.js";
 import { trafficReport } from "../../core/metrics/traffic.js";
@@ -14,6 +14,8 @@ type Group = Report["groups"][number];
 interface Options {
   range?: string[];
   by?: string[];
+  sort?: string[];
+  order?: string[];
   repo?: string[];
   csv?: boolean;
   json?: boolean;
@@ -37,8 +39,23 @@ export function parseReport(args: string[], options: Options) {
     "all",
   ]);
   const by = choice("by", options.by, ["workflow", "repo", "branch"]);
+  if (kind !== "overview" && (options.sort || options.order)) {
+    throw new UsageError("--sort and --order apply only to report overview.");
+  }
+  const sort = choice("sort", options.sort, [...overviewColumns]);
+  const order = choice("order", options.order, ["asc", "desc"]);
   const names = repoNames(options.repo);
-  return { kind, range, by, names, csv: options.csv, json: options.json, noFail: options["no-fail"] };
+  return {
+    kind,
+    range,
+    by,
+    sort,
+    order,
+    names,
+    csv: options.csv,
+    json: options.json,
+    noFail: options["no-fail"],
+  };
 }
 
 function choice<T extends string>(option: string, values: string[] | undefined, choices: [T, ...T[]]): T {
@@ -70,7 +87,7 @@ export function reportCommand(store: Store, io: Io, args: ReturnType<typeof pars
   });
   if (!selection) return EXIT.problems;
   if (selection.kind === "overview") {
-    const report = overviewReport(selection.rows, selection.repos, range, now);
+    const report = overviewReport(selection.rows, selection.repos, range, now, args.sort, args.order);
     if (args.json) io.out(JSON.stringify(report, null, 2));
     else writeOverview(io, report, args.csv ?? false);
     return EXIT.ok;

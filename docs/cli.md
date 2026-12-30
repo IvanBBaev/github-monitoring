@@ -115,7 +115,7 @@ again. Increase the budget if the same month keeps stopping partway through.
 ### `report` (M2)
 
 ```
-github-monitoring report overview [--range 30d] [--repo ...]
+github-monitoring report overview [--range 30d] [--repo ...] [--sort stars] [--order desc]
 github-monitoring report ci       [--range 30d] [--repo ...] [--by workflow|repo|branch]
 github-monitoring report traffic  [--range 14d] [--repo ...]
 ```
@@ -123,6 +123,12 @@ github-monitoring report traffic  [--range 14d] [--repo ...]
 Prints the same view models the extension draws ([metrics.md](metrics.md)) as tables, with a
 one-line sparkline per series where the terminal supports Unicode. Later milestones add
 `report stars`, `report security`, `report prs`, `report issues`, `report releases`.
+
+Sort the overview by `ci` (red, running, green, none), `repo`, `red` (failing workflow
+count), `pushed` (last push instant), `issues` (including pull requests), `stars`,
+`change` (star change), `views` or `snapshot`. The default is `--sort ci --order asc`.
+Use `--order desc` for the largest or most recent values first. Ties use repository
+name in ascending order. Missing observations always appear last. All formats use the same order.
 
 `report ci` exits 1 when any default-branch workflow is red, so it can gate a script;
 `--no-fail` turns that off.

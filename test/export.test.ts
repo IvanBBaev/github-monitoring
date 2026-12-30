@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, beforeEach, test } from "node:test";
+import { exportCommand, parseExport } from "../src/cli/commands/export.js";
 import { main } from "../src/cli/main.js";
 import { Store, type RepoInput } from "../src/core/store/store.js";
 
@@ -129,6 +130,36 @@ test("default selection is tracked, explicit names are case insensitive and unkn
   assert.equal(gone.code, 1);
   assert.equal(gone.out, "");
   assert.match(gone.err, /me\/gone/);
+});
+
+test("export keeps the selected repository name even if discovery renames it mid-read", () => {
+  seed();
+  const reader = new Store(db);
+  const writer = new Store(db);
+  try {
+    const list = reader.listRepos.bind(reader);
+    reader.listRepos = () => {
+      const repos = list();
+      writer.upsertRepo({ ...repo, fullName: "me/renamed" }, day);
+      return repos;
+    };
+    const out: string[] = [];
+    const result = exportCommand(
+      reader,
+      { env: {}, out: (line) => out.push(line), err: (message) => assert.fail(message) },
+      parseExport(["repos"], { repo: ["me/one"], json: true }),
+    );
+    assert.equal(result, 0);
+    const rows = JSON.parse(out.join("\n")) as { full_name: string }[];
+    assert.deepEqual(
+      rows.map((row) => row.full_name),
+      ["me/One"],
+    );
+    assert.ok(list().some((row) => row.fullName === "me/renamed"));
+  } finally {
+    writer.close();
+    reader.close();
+  }
 });
 
 test("calendar filter includes its first day and preserves zeros and nulls", async () => {

@@ -36,14 +36,14 @@ export function parseExport(args: string[], options: Options) {
 }
 
 export function exportCommand(store: Store, io: Io, args: ReturnType<typeof parseExport>) {
-  const repos = selectRepos(store, io, args.names);
-  if (!repos) return EXIT.problems;
-  const { fields, rows } = exportRows(
-    store,
-    args.table,
-    repos.map((repo) => repo.id),
-    args.since,
-  );
+  const selection = store.readSnapshot(() => {
+    const repos = selectRepos(store, io, args.names);
+    if (!repos) return undefined;
+    const ids = repos.map((repo) => repo.id);
+    return exportRows(store, args.table, ids, args.since);
+  });
+  if (!selection) return EXIT.problems;
+  const { fields, rows } = selection;
   if (args.format === "json") io.out(JSON.stringify(rows));
   else {
     io.out(fields.join(","));

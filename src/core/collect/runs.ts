@@ -42,6 +42,16 @@ export async function collectRuns(
 }
 
 export function toRow(repoId: number, run: ApiRun): RunInput {
+  // A coerced ID can replace an unrelated run. An oversized attempt would
+  // outrank every later correction to the same run in the store.
+  const attempt = run.run_attempt === undefined ? 1 : run.run_attempt;
+  for (const [field, value] of [
+    ["id", run.id],
+    ["workflow_id", run.workflow_id],
+    ["run_attempt", attempt],
+  ] as const) {
+    if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`Invalid workflow run field ${field}.`);
+  }
   return {
     id: run.id,
     repoId,
@@ -52,7 +62,7 @@ export function toRow(repoId: number, run: ApiRun): RunInput {
     event: run.event,
     status: run.status,
     conclusion: run.conclusion,
-    runAttempt: run.run_attempt ?? 1,
+    runAttempt: attempt,
     createdAt: run.created_at,
     runStartedAt: run.run_started_at ?? null,
     updatedAt: run.updated_at,

@@ -985,3 +985,48 @@ test("a missing permission is explained", async () => {
   assert.match(messages[0] ?? "", /lacks a permission, probably "Administration: read"/);
   assert.match(messages[1] ?? "", /authorise the token at https:\/\/github\.com\/orgs\/org\/sso/);
 });
+
+test("an invalid workflow identity or attempt cannot overwrite runs or mark a deep pass complete", async () => {
+  const repo = github.repos[0]!;
+  const options = { areas: ["runs"], repos: [repo.full_name] };
+  assert.deepEqual((await run({ ...firstPass, ...options })).errors, []);
+  const saved = store.completedRuns([repo.id]);
+  const original = repo.runs![1]!;
+  for (const bad of [
+    { id: 0 },
+    { id: Number.MAX_SAFE_INTEGER + 1 },
+    { id: "102" },
+    { workflow_id: -1 },
+    { run_attempt: 1.5 },
+    { run_attempt: null },
+    { run_attempt: Number.MAX_SAFE_INTEGER + 1 },
+  ]) {
+    repo.runs = [
+      { id: 999, created_at: "2026-12-30T06:00:00Z" },
+      Object.assign({ ...original, conclusion: "success", run_attempt: 2 }, bad),
+    ];
+    const result = await run(options);
+    assert.equal(result.errors.length, 1);
+    assert.match(result.errors[0]!.message, /Invalid workflow run field (id|workflow_id|run_attempt)/);
+    assert.deepEqual(store.completedRuns([repo.id]), saved);
+    assert.equal(store.getMeta("runs.deep.1"), "2026-12-23");
+  }
+  repo.runs = [{ ...original, conclusion: "success", run_attempt: 2 }];
+  assert.deepEqual((await run(options)).errors, []);
+  assert.equal(store.completedRuns([repo.id]).find((row) => row.id === original.id)?.runAttempt, 2);
+  assert.equal(store.getMeta("runs.deep.1"), "2026-12-30");
+});
+
+test("backfill retries a malformed run attempt without checkpointing partial history", async () => {
+  const repo = github.repos[0]!;
+  const options = { backfill: { since: "2026-12" }, repos: [repo.full_name] };
+  const entry = repo.runs![0]!;
+  entry.run_attempt = 0;
+  assert.match((await run(options)).errors[0]!.message, /Invalid workflow run field run_attempt/);
+  assert.equal(store.getMeta("backfill.runs.1"), undefined);
+  assert.equal(store.counts().runs, 0);
+  delete entry.run_attempt;
+  assert.deepEqual((await run(options)).errors, []);
+  assert.equal(store.getMeta("backfill.runs.1"), "2026-12");
+  assert.equal(store.completedRuns([repo.id]).find((row) => row.id === entry.id)?.runAttempt, 1);
+});

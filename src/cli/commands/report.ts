@@ -287,6 +287,34 @@ function sparkline(values: (number | null)[], scale?: number): string {
     .join("");
 }
 
+function writeTrafficTrends(io: Io, report: Traffic) {
+  const legend = report.bucket === "day" ? " (· means zero, blank means no data)" : sparklineLegend;
+  io.out("Traffic trends" + legend);
+  for (const [label, total, unique] of [
+    ["Views  ", "views", "visitors"],
+    ["Clones ", "clones", "cloners"],
+  ] as const) {
+    const counts = report.buckets.map((bucket) => bucket[total]);
+    let peak = counts.reduce<number>((max, value) => Math.max(max, value ?? 0), 0);
+    // Only daily buckets carry unique counts. Never add them across repositories.
+    const series = new Map<string, (number | null)[]>();
+    for (const [index, bucket] of report.buckets.entries()) {
+      for (const item of bucket.uniques) {
+        const value = item[unique];
+        if (value === null) continue;
+        const row = series.get(item.repo) ?? Array<number | null>(counts.length).fill(null);
+        row[index] = value;
+        series.set(item.repo, row);
+        peak = Math.max(peak, value);
+      }
+    }
+    if (series.size) io.out(`Daily unique ${unique} by repository (same scale as ${total}, peak ${peak})`);
+    io.out(label + sparkline(counts, peak));
+    // Keep every day's column aligned even when repository names differ in length.
+    for (const [repo, row] of series) io.out(`Unique ${sparkline(row, peak)}\t${plain(repo)}`);
+  }
+}
+
 function writeTraffic(io: Io, report: Traffic) {
   io.out(`Traffic from stored GitHub data, ${report.from} to ${report.through} (${report.bucket}, UTC)`);
   io.out(
@@ -300,9 +328,7 @@ function writeTraffic(io: Io, report: Traffic) {
     for (const point of report.buckets)
       io.out(`${point.start}\t${point.views ?? "-"}\t${point.clones ?? "-"}`);
     if (/utf-?8/i.test(io.env.LC_ALL || io.env.LC_CTYPE || io.env.LANG || "")) {
-      io.out("Traffic trends" + sparklineLegend);
-      io.out(`Views  ${sparkline(report.buckets.map((point) => point.views))}`);
-      io.out(`Clones ${sparkline(report.buckets.map((point) => point.clones))}`);
+      writeTrafficTrends(io, report);
     }
     io.out("Unique visitors and cloners are daily per repository and cannot be summed.");
     if (report.bucket === "day") {

@@ -174,6 +174,12 @@ completed run count as the scale for success, failure, cancelled and other.
 Only outcomes observed in that group appear. Timeouts and startup failures count
 as failures. A dot means zero occurrences and a blank means no completed runs.
 
+On UTF-8 terminals, daily traffic trends pair the total views line with a line
+for unique visitors to each repository. Clones and unique cloners form a second
+pair. Each set shares a scale up to its highest daily value. A dot marks zero
+and a blank marks missing data. Weekly and monthly reports omit unique counts
+because the same visitor can appear on multiple days.
+
 `report traffic` includes the history of popular paths in the table, in JSON as
 `pageTrend` and in CSV as `page-trend` rows. Each point is the rolling 14-day count
 for one repository and path. Missing days have no point. The windows overlap,

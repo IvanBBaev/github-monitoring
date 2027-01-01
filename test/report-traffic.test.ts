@@ -215,6 +215,72 @@ test("traffic trends distinguish missing buckets, measured zeros and small posit
   assert.match(result.out, /^Clones +·▁ █/m);
 });
 
+test("daily unique trends share the matching traffic scale and stay separate by repository", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: anchor });
+  const store = new Store(db);
+  try {
+    store.upsertRepo(repo, "current");
+    store.upsertRepo({ ...repo, id: 2, fullName: "me/other\nrepo" }, "current");
+    store.putViews(1, [
+      { day: day(3), count: 2, uniques: 1 },
+      { day: day(1), count: 4, uniques: 2 },
+    ]);
+    store.putViews(2, [
+      { day: day(3), count: 5, uniques: 5 },
+      { day: day(2), count: 0, uniques: 0 },
+    ]);
+    store.putClones(1, [
+      { day: day(3), count: 0, uniques: 0 },
+      { day: day(1), count: 2, uniques: 1 },
+      { day: day(0), count: 4, uniques: 4 },
+    ]);
+  } finally {
+    store.close();
+  }
+  const table = await cli();
+  assert.equal(table.code, 0, table.err);
+  const lines = table.out.split("\n");
+  const start = lines.indexOf("Daily unique visitors by repository (same scale as views, peak 7)");
+  assert.ok(start >= 0);
+  const gap = " ".repeat(10);
+  assert.deepEqual(lines.slice(start + 1, start + 7), [
+    `Views  ${gap}█·▅ `,
+    `Unique ${gap}▂ ▃ \tme/App`,
+    `Unique ${gap}▆·  \tme/other repo`,
+    "Daily unique cloners by repository (same scale as clones, peak 4)",
+    `Clones ${gap}· ▅█`,
+    `Unique ${gap}· ▃█\tme/App`,
+  ]);
+  assert.equal(lines.filter((line) => line.endsWith("\tme/other repo")).length, 1);
+  const weekly = await cli("--range=90d");
+  assert.equal(weekly.code, 0, weekly.err);
+  assert.doesNotMatch(weekly.out, /Daily unique/);
+});
+
+test("unique trends retain measured zeros and leave non-Unicode output alone", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: anchor });
+  const store = new Store(db);
+  try {
+    store.upsertRepo(repo, "current");
+    store.putViews(1, [{ day: day(1), count: 0, uniques: 0 }]);
+  } finally {
+    store.close();
+  }
+  const table = await cli();
+  assert.equal(table.code, 0, table.err);
+  assert.match(table.out, /Daily unique visitors .*peak 0\)\nViews +· \nUnique +· \tme\/App/);
+  assert.doesNotMatch(table.out, /Daily unique cloners/);
+  const lines: string[] = [];
+  const code = await main(["report", "traffic"], {
+    env: { GITHUB_MONITORING_DB: db, PATH: "", LANG: "C" },
+    out: (line) => lines.push(line),
+    err: (message) => assert.fail(message),
+  });
+  assert.equal(code, 0);
+  assert.match(lines.join("\n"), /Day\tRepository\tUnique visitors\tUnique cloners/);
+  assert.doesNotMatch(lines.join("\n"), /Daily unique|Traffic trends|·/);
+});
+
 test("an empty store reports missing history without inventing traffic", async () => {
   const result = await cli("--range=all");
   assert.equal(result.code, 0);

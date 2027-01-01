@@ -75,9 +75,15 @@ export function toRow(repoId: number, run: ApiRun): RunInput {
   }
   // Keep unfamiliar states and nullable fields. A revision must be present
   // from the first observation so later attempts can be matched against it.
-  for (const field of ["status", "conclusion", "head_branch", "head_sha", "event"] as const) {
+  // SQLite would coerce numeric names and links to text, replacing valid
+  // display data even on a correction with an unchanged update time.
+  if (run.name !== null && typeof run.name !== "string") throw new Error("Invalid workflow run field name.");
+  const fields = ["status", "conclusion", "head_branch", "head_sha", "event", "html_url"] as const;
+  for (const field of fields) {
     const value = run[field];
-    if (value === null && field !== "head_sha" && field !== "event") continue;
+    if (value === null && (field === "status" || field === "conclusion" || field === "head_branch")) {
+      continue;
+    }
     if (typeof value !== "string" || !value || [...value].some((ch) => ch <= " " || ch === "\x7f")) {
       throw new Error(`Invalid workflow run field ${field}.`);
     }

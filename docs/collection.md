@@ -125,6 +125,11 @@ where `owner` is a random id of the process.
   Both refresh and backfill pick up a corrected event even when the update time is
   unchanged. Reject empty events and those with ASCII spaces or control characters.
   Unknown event names still count toward `other`.
+  A changed run name or link also refreshes the stored row. This keeps the failure
+  link current after a repository rename and supplies a label for an unlisted workflow.
+  A run name must be a string or null. A link must be a nonempty string without
+  ASCII spaces or control characters. A malformed correction leaves the stored
+  run and the checkpoint intact.
   A branch correction can change which failures appear on the default branch without
   changing the run timestamp. A supplied `run_started_at` must also match for the
   page to count as unchanged.

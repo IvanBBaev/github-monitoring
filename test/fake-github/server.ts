@@ -5,7 +5,8 @@ import type { AddressInfo } from "node:net";
 export interface FakeRun {
   id: number;
   workflow_id?: number;
-  name?: string;
+  name?: string | null;
+  html_url?: string;
   head_branch?: string | null;
   head_sha?: string;
   event?: string;

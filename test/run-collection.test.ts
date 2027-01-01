@@ -55,6 +55,78 @@ test("a late start time repairs an unchanged run without leaking across attempts
 });
 
 for (const backfill of [false, true]) {
+  test(`${backfill ? "backfill" : "refresh"} protects run links and labels across corrections`, async (t) => {
+    const { store, runs, refresh } = await setup(t);
+    const original = {
+      ...runs[0]!,
+      name: "Build CI",
+      html_url: "https://example.invalid/old/actions/runs/8",
+      updated_at: "2026-12-20T08:04:00.0004Z",
+    };
+    runs[0] = original;
+    assert.deepEqual((await refresh("2026-12-23")).errors, []);
+    const before = store.completedRuns([1]);
+    for (const invalid of [
+      { name: 12 },
+      { html_url: 12 },
+      { html_url: null },
+      { html_url: "" },
+      { html_url: " " },
+      { html_url: "bad link", updated_at: "2026-12-20T08:04:00.0005Z" },
+    ]) {
+      const malformed = { ...original };
+      Object.assign(malformed, invalid);
+      runs[0] = malformed;
+      const result = await refresh("2026-12-30", backfill);
+      assert.match(result.errors[0]!.message, /Invalid workflow run field (name|html_url)/);
+      assert.deepEqual(store.completedRuns([1]), before);
+      assert.equal(store.getMeta("runs.deep.1"), "2026-12-23");
+      assert.equal(store.getMeta("backfill.runs.1"), undefined);
+    }
+
+    const newer = {
+      ...original,
+      name: "Build and test",
+      html_url: "https://example.invalid/new/actions/runs/8",
+      updated_at: "2026-12-20T09:04:00.0005+01:00",
+    };
+    runs[0] = newer;
+    assert.deepEqual((await refresh("2026-12-30", backfill)).errors, []);
+    runs[0] = { ...original, updated_at: "2026-12-20T08:04:00.00049Z" };
+    assert.deepEqual((await refresh("2026-12-31")).errors, []);
+    assert.deepEqual(store.completedRuns([1]), [
+      { ...before[0], name: newer.name, htmlUrl: newer.html_url, updatedAt: newer.updated_at },
+    ]);
+  });
+
+  for (const field of ["name", "html_url"] as const) {
+    test(`${backfill ? "backfill" : "refresh"} picks up a change to ${field} alone`, async (t) => {
+      const { store, runs, refresh } = await setup(t);
+      const run = runs[0]!;
+      const now = new Date("2026-12-30T08:00:00Z");
+      const red = () => ciReport(store.completedRuns([1]), store.listRepos(), "14d", "workflow", now).red;
+      run.name = null;
+      run.html_url = "https://example.invalid/old/actions/runs/8";
+      run.updated_at = "2026-12-20T08:04:00Z";
+      assert.deepEqual((await refresh("2026-12-23")).errors, []);
+      assert.equal(red()[0]?.workflow, "Workflow #1");
+      assert.equal(red()[0]?.url, run.html_url);
+
+      const corrected = field === "name" ? "Build" : "https://example.invalid/new/actions/runs/8";
+      run[field] = corrected;
+      assert.deepEqual((await refresh("2026-12-24", backfill)).errors, []);
+      const latest = red();
+      assert.equal(latest.length, 1);
+      assert.equal(latest[0]?.workflow, run.name ?? "Workflow #1");
+      assert.equal(latest[0]?.url, run.html_url);
+
+      run[field] = "stale";
+      run.updated_at = "2026-12-20T08:03:59Z";
+      assert.deepEqual((await refresh("2026-12-25")).errors, []);
+      assert.deepEqual(red(), latest);
+    });
+  }
+
   test(`${backfill ? "backfill" : "refresh"} applies a correction to the event alone`, async (t) => {
     const { store, runs, refresh } = await setup(t);
     const run = runs[0]!;

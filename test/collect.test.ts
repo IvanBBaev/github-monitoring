@@ -369,6 +369,44 @@ test("malformed traffic counts preserve the snapshot and its day until a valid r
   assert.deepEqual(after.collections, [{ repoId: 1, day: "2026-12-31" }]);
 });
 
+test("malformed rankings cannot clear the latest traffic snapshot or advance its day", async () => {
+  const options = { areas: ["traffic"] };
+  assert.deepEqual((await run(options)).errors, []);
+  const saved = () => store.trafficRows([1], "", "2026-12-31");
+  const before = saved();
+  const repo = github.repos[0]!;
+  const original = { referrers: repo.referrers, paths: repo.paths };
+  const next = { ...options, now: () => new Date("2026-12-31T08:00:00Z") };
+  const counts = { count: 6, uniques: 1 };
+  repo.views![0]!.count = 27;
+  for (const invalid of [
+    { referrers: "" },
+    { paths: "" },
+    { referrers: [{ ...counts, referrer: 12 }] },
+    { referrers: [{ ...counts, referrer: " " }] },
+    { paths: [{ ...counts, path: 12, title: "Page" }] },
+    { paths: [{ ...counts, path: "", title: "Page" }] },
+    { paths: [{ ...counts, path: "/app", title: 12 }] },
+  ]) {
+    Object.assign(repo, original, invalid);
+    for (const attempt of [options, next]) {
+      const result = await run(attempt);
+      assert.equal(result.errors.length, 1);
+      assert.equal(result.errors[0]?.area, "traffic");
+      assert.match(result.errors[0]?.message ?? "", /Invalid traffic (rankings|referrer|path)/);
+      assert.deepEqual(saved(), before);
+    }
+  }
+
+  repo.referrers = [];
+  repo.paths = [{ ...counts, path: "/app", title: "" }];
+  assert.deepEqual((await run(next)).errors, []);
+  const after = saved();
+  assert.equal(after.daily.find((row) => row.day === "2026-12-28")?.views, 27);
+  assert.deepEqual(after.collections, [{ repoId: 1, day: "2026-12-31" }]);
+  assert.equal(after.paths.find((row) => row.day === "2026-12-31")?.title, "");
+});
+
 test("successful traffic collection records the snapshot day even with no ranked rows", async () => {
   github.repos[0]!.referrers = [];
   github.repos[0]!.paths = [];

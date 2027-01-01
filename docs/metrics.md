@@ -67,6 +67,11 @@ Limits that the UI must state:
 - Traffic exists only from the first day the collector ran, minus up to 14 days.
 - Today's value is partial.
 
+An empty list of referrers or popular pages clears that ranking for the new snapshot.
+If either list is malformed, the report keeps the previous traffic snapshot and its
+collection day. Referrer names and paths must be nonblank strings. Page titles may
+be empty strings.
+
 ## Popularity
 
 | Metric | Definition | Chart |

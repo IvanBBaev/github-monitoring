@@ -17,6 +17,23 @@ function validateCounts(source: string, rows: readonly Pick<TrafficCount, "count
   }
 }
 
+// An empty string iterates like an empty ranking. SQLite also accepts numeric labels as text.
+function validateRankings(referrers: ApiReferrer[], paths: ApiPath[]): void {
+  if (!Array.isArray(referrers) || !Array.isArray(paths)) {
+    throw new Error("Invalid traffic rankings. Expected lists of referrers and paths.");
+  }
+  for (const row of referrers) {
+    if (typeof row?.referrer !== "string" || !row.referrer.trim()) {
+      throw new Error("Invalid traffic referrer.");
+    }
+  }
+  for (const row of paths) {
+    if (typeof row?.path !== "string" || !row.path.trim() || typeof row.title !== "string") {
+      throw new Error("Invalid traffic path or title.");
+    }
+  }
+}
+
 function daily(rows: ApiTrafficDay[]): TrafficCount[] {
   const seen = new Set<string>();
   return rows.map(({ timestamp, count, uniques }) => {
@@ -48,6 +65,7 @@ export async function collectTraffic(
     checkActive();
     validateCounts("views", views.views);
     validateCounts("clones", clones.clones);
+    validateRankings(referrers, paths);
     validateCounts("referrers", referrers);
     validateCounts("paths", paths);
     store.putViews(repo.id, daily(views.views));

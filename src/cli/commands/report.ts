@@ -151,7 +151,10 @@ function writeTable(io: Io, report: Report, now: Date) {
     io.out(columns.join("\t"));
   }
   if (report.groups.length) writeActivity(io, report.groups, utf8);
-  if (utf8) writeDurationTrends(io, report.groups);
+  if (utf8 && report.groups.length) {
+    writeOutcomeTrends(io, report.groups);
+    writeDurationTrends(io, report.groups);
+  }
   io.out(`Red on default branches: ${report.red.length}`);
   for (const red of report.red) {
     const age = elapsedTime(Math.floor((now.getTime() - Date.parse(red.since)) / 1000));
@@ -174,6 +177,19 @@ function writeActivity(io: Io, groups: Group[], utf8: boolean) {
         columns.push(sparkline(values));
       }
       io.out(columns.join("\t"));
+    }
+  }
+}
+
+function writeOutcomeTrends(io: Io, groups: Group[]) {
+  io.out("Completed runs by outcome (one scale per group, · means zero, blank means no completed runs)");
+  io.out("Group\tPeak completed\tOutcome\tOutcome trend");
+  for (const group of groups) {
+    const peak = group.buckets.reduce((max, { stats }) => Math.max(max, stats?.completed ?? 0), 0);
+    for (const key of ["success", "failure", "cancelled", "other"] as const) {
+      if (!group.totals[key]) continue;
+      const values = group.buckets.map(({ stats }) => stats?.[key] ?? null);
+      io.out([plain(group.label), peak, key, sparkline(values, peak)].join("\t"));
     }
   }
 }

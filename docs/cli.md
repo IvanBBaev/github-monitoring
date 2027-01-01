@@ -167,6 +167,11 @@ A dot (·) marks a bucket with other completed runs but none for that event.
 A blank marks a bucket with no completed runs in the group. JSON and CSV include
 the exact counts per bucket.
 
+The UTF-8 CI table also compares outcomes. Each group uses its busiest bucket's
+completed run count as the scale for success, failure, cancelled and other.
+Only outcomes observed in that group appear. Timeouts and startup failures count
+as failures. A dot means zero occurrences and a blank means no completed runs.
+
 `report traffic` includes the history of popular paths in the table, in JSON as
 `pageTrend` and in CSV as `page-trend` rows. Each point is the rolling 14-day count
 for one repository and path. Missing days have no point. The windows overlap,

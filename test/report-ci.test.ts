@@ -270,6 +270,29 @@ test("a report-wide duration sample does not fill sparse daily buckets", async (
   assert.doesNotMatch(table.out, /Duration trend/);
 });
 
+test("outcome trends compare failures and cancellations against the same group peak", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-03-16T12:00:00Z") });
+  seed(
+    run(1, 3, { conclusion: "timed_out" }),
+    run(2, 3, { conclusion: "startup_failure" }),
+    run(3, 3, { conclusion: "cancelled" }),
+    run(4, 3, { conclusion: "neutral" }),
+    run(5, 2, { status: "queued", conclusion: null }),
+    run(6, 1, { runAttempt: 2 }),
+    run(7, 0, { workflowId: 20, name: "Test\nCI" }),
+  );
+  const result = await cli("report", "ci", "--range=14d");
+  assert.equal(result.code, 0, result.err);
+  const lines = result.out.split("\n").filter((line) => /\(\d+\)\t\d+\t[a-z]+\t/.test(line));
+  assert.deepEqual(lines, [
+    "me/App / Build (10)\t4\tsuccess\t          · ▃ ",
+    "me/App / Build (10)\t4\tfailure\t          ▅ · ",
+    "me/App / Build (10)\t4\tcancelled\t          ▃ · ",
+    "me/App / Build (10)\t4\tother\t          ▃ · ",
+    "me/App / Test CI (20)\t1\tsuccess\t             █",
+  ]);
+});
+
 test("CSV preserves gaps, quotes labels and makes formula-like workflow names literal", async () => {
   const name = '=A,"quoted"';
   const failed = run(1, 1, { name, conclusion: "timed_out" });

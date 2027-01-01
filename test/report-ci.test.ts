@@ -223,6 +223,25 @@ test("explicit names match once regardless of case, including an untracked repos
   assert.doesNotMatch(active.out, /me\/other/);
 });
 
+test("CI rate trends use a fixed scale and keep each denominator's gaps", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-03-16T12:00:00Z") });
+  seed(
+    run(1, 4, { runAttempt: 2, conclusion: "failure" }),
+    run(2, 3, { conclusion: "cancelled" }),
+    run(3, 2, { status: "queued", conclusion: null }),
+    run(4, 1, { runAttempt: 2 }),
+    run(5, 1, { conclusion: "failure" }),
+    run(6, 1, { conclusion: "neutral" }),
+    run(7, 0),
+  );
+  const table = await cli("report", "ci", "--range=14d");
+  assert.equal(table.code, 0, table.err);
+  assert.match(table.out, /\tSuccess trend\tFlaky trend$/m);
+  const row = table.out.split("\n").find((line) => line.startsWith("me/App / Build (10)\t"));
+  // The mixed bucket has one success in two decisive runs and one flaky run in three completions.
+  assert.deepEqual(row?.split("\t").slice(-2), ["         ·  ▅█", "         ·· ▃·"]);
+});
+
 test("duration trends share one scale per group and separate zeros from short samples", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-03-16T12:00:00Z") });
   const rows: RunInput[] = [];
@@ -259,7 +278,7 @@ test("duration trends share one scale per group and separate zeros from short sa
   });
   assert.equal(code, 0);
   assert.match(ascii.join("\n"), /Median ms/);
-  assert.doesNotMatch(ascii.join("\n"), /Duration trend|█|·/);
+  assert.doesNotMatch(ascii.join("\n"), /Success trend|Flaky trend|Duration trend|█|·/);
 });
 
 test("the CI table, JSON and CSV agree on P95 at a half millisecond", async (t) => {

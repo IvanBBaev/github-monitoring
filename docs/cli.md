@@ -156,7 +156,12 @@ end at or before the report time. A later retry stays in the run's creation buck
 Percentiles use linear interpolation between adjacent durations. Totals and
 buckets round to the nearest millisecond, with exact halves rounded up.
 
-On UTF-8 terminals, CI duration trends show P25, median, P75 and P95 for each
+On UTF-8 terminals, the CI table shows success and flaky rates over time on a
+fixed scale from 0% to 100%. A dot (·) marks 0% and a blank marks a missing
+denominator. A bucket with only cancellations has a blank success rate and
+a 0% flaky rate because the flaky rate includes all completed runs.
+
+CI duration trends on UTF-8 terminals show P25, median, P75 and P95 for each
 group with at least one qualifying bucket. The four lines share a scale from
 zero to the group's highest bucket P95 in milliseconds. A dot (·) marks zero
 milliseconds. A blank marks fewer than ten valid intervals, including a bucket

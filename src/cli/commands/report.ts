@@ -106,13 +106,9 @@ export function reportCommand(store: Store, io: Io, args: ReturnType<typeof pars
   return report.red.length && !args.noFail ? EXIT.problems : EXIT.ok;
 }
 
-function trend(group: Group): string {
-  return group.buckets
-    .map(({ stats }) => {
-      const rate = stats?.successRate;
-      return rate == null ? " " : "▁▂▃▄▅▆▇█"[Math.round(rate * 7)];
-    })
-    .join("");
+function rateTrend(group: Group, key: "successRate" | "flakyRate"): string {
+  const rates = group.buckets.map(({ stats }) => stats?.[key] ?? null);
+  return sparkline(rates, 1);
 }
 
 function percent(count: number, total: number): string {
@@ -130,7 +126,7 @@ function writeTable(io: Io, report: Report, now: Date) {
   else {
     const header =
       "Group\tCompleted\tSuccess\tFailure\tCancelled\tOther\tFlaky\tSuccess rate\tFlaky rate\tMedian ms\tP25 ms\tP75 ms\tP95 ms";
-    io.out(header + (utf8 ? "\tSuccess trend" : ""));
+    io.out(header + (utf8 ? "\tSuccess trend\tFlaky trend" : ""));
   }
   for (const group of report.groups) {
     const s = group.totals;
@@ -149,7 +145,7 @@ function writeTable(io: Io, report: Report, now: Date) {
       s.durationMs?.p75 ?? "-",
       s.durationMs?.p95 ?? "-",
     ];
-    if (utf8) columns.push(trend(group));
+    if (utf8) columns.push(rateTrend(group, "successRate"), rateTrend(group, "flakyRate"));
     io.out(columns.join("\t"));
   }
   if (report.groups.length) writeActivity(io, report.groups, utf8);

@@ -75,9 +75,9 @@ export function toRow(repoId: number, run: ApiRun): RunInput {
   }
   // Keep unfamiliar states and nullable fields. A revision must be present
   // from the first observation so later attempts can be matched against it.
-  for (const field of ["status", "conclusion", "head_branch", "head_sha"] as const) {
+  for (const field of ["status", "conclusion", "head_branch", "head_sha", "event"] as const) {
     const value = run[field];
-    if (value === null && field !== "head_sha") continue;
+    if (value === null && field !== "head_sha" && field !== "event") continue;
     if (typeof value !== "string" || !value || [...value].some((ch) => ch <= " " || ch === "\x7f")) {
       throw new Error(`Invalid workflow run field ${field}.`);
     }

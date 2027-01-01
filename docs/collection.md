@@ -121,7 +121,10 @@ where `owner` is a random id of the process.
 
 - Page through `/repos/{o}/{r}/actions/runs`, newest first.
 - For each run ask `store.hasRun`. The repository, workflow, revision, creation instant, `status`,
-  `conclusion`, `head_branch`, `updated_at` and `run_attempt` must match the stored row.
+  `conclusion`, `head_branch`, `event`, `updated_at` and `run_attempt` must match the stored row.
+  Both refresh and backfill pick up a corrected event even when the update time is
+  unchanged. Reject empty events and those with ASCII spaces or control characters.
+  Unknown event names still count toward `other`.
   A branch correction can change which failures appear on the default branch without
   changing the run timestamp. A supplied `run_started_at` must also match for the
   page to count as unchanged.

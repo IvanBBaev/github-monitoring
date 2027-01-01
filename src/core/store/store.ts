@@ -435,7 +435,7 @@ export class Store implements HttpCache {
   hasRun(run: RunInput): boolean {
     const stored = this.#db
       .prepare(
-        `SELECT status, conclusion, updated_at, run_attempt, run_started_at, head_branch, created_at
+        `SELECT status, conclusion, updated_at, run_attempt, run_started_at, head_branch, created_at, event
          FROM workflow_runs
          WHERE id = ? AND repo_id = ? AND workflow_id = ? AND head_sha = ? COLLATE NOCASE`,
       )
@@ -445,6 +445,7 @@ export class Store implements HttpCache {
       compareInstants(String(stored["created_at"]), run.createdAt) === 0 &&
       stored["status"] === run.status &&
       stored["head_branch"] === run.headBranch &&
+      stored["event"] === run.event &&
       stored["conclusion"] === run.conclusion &&
       stored["updated_at"] === run.updatedAt &&
       (run.runStartedAt === null || stored["run_started_at"] === run.runStartedAt) &&

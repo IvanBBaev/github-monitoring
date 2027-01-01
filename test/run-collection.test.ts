@@ -55,6 +55,39 @@ test("a late start time repairs an unchanged run without leaking across attempts
 });
 
 for (const backfill of [false, true]) {
+  test(`${backfill ? "backfill" : "refresh"} applies a correction to the event alone`, async (t) => {
+    const { store, runs, refresh } = await setup(t);
+    const run = runs[0]!;
+    const now = new Date("2026-12-30T08:00:00Z");
+    function check(event: string) {
+      const completed = store.completedRuns([1]);
+      assert.equal(completed.length, 1);
+      const group = ciReport(completed, store.listRepos(), "14d", "workflow", now).groups[0]!;
+      const day = group.buckets.find((bucket) => bucket.start === "2026-12-20")!;
+      for (const stats of [group.totals, day.stats!]) {
+        assert.equal(stats.failure, 1);
+        assert.equal(stats.activity[event], 1);
+        assert.equal(stats.activity[event === "schedule" ? "other" : "schedule"], 0);
+      }
+    }
+    run.updated_at = "2026-12-20T08:04:00Z";
+    run.event = "future_trigger";
+    assert.deepEqual((await refresh("2026-12-23")).errors, []);
+    check("other");
+
+    run.event = "schedule ";
+    assert.match((await refresh("2026-12-24", backfill)).errors[0]!.message, /field event/);
+    assert.equal(store.getMeta("backfill.runs.1"), undefined);
+    check("other");
+    run.event = "schedule";
+    assert.deepEqual((await refresh("2026-12-25", backfill)).errors, []);
+    check("schedule");
+    run.event = "push";
+    run.updated_at = "2026-12-20T08:03:59Z";
+    assert.deepEqual((await refresh("2026-12-26")).errors, []);
+    check("schedule");
+  });
+
   test(`${backfill ? "backfill" : "refresh"} applies a late branch to both CI reports`, async (t) => {
     const { store, runs, refresh } = await setup(t);
     const run = runs[0]!;

@@ -111,6 +111,29 @@ test("an older result cannot replace a re-run, even with a later update timestam
   }
 });
 
+test("a run cannot change repositories and clear the original CI failure", async () => {
+  const failure = run(1, 2, { conclusion: "failure" });
+  seed(failure);
+  const store = new Store(db);
+  try {
+    const misplaced = { ...failure, repoId: 2 };
+    assert.equal(store.hasRun(misplaced), false);
+    assert.throws(
+      () => store.putRun({ ...misplaced, runAttempt: 2, conclusion: "success" }),
+      /another repository/,
+    );
+    assert.deepEqual(store.completedRuns([1]), [failure]);
+    assert.deepEqual(store.completedRuns([2]), []);
+  } finally {
+    store.close();
+  }
+  const result = await cli("report", "ci", "--by=repo", "--json");
+  assert.equal(result.code, 1);
+  const report = JSON.parse(result.out) as ReturnType<typeof ciReport>;
+  assert.equal(report.red[0]?.repo, repo.fullName);
+  assert.equal(report.groups[0]?.totals.failure, 1);
+});
+
 test("updates to one attempt use UTC instants and preserve completion on a tie", () => {
   const final = run(1, 1, {
     createdAt: "2026-02-28T23:00:00Z",

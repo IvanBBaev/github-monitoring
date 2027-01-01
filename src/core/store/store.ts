@@ -432,8 +432,10 @@ export class Store implements HttpCache {
   /** Whether the stored run already says the same, which lets the collector stop paging. */
   hasRun(run: RunInput): boolean {
     const stored = this.#db
-      .prepare("SELECT status, conclusion, updated_at, run_attempt FROM workflow_runs WHERE id = ?")
-      .get(run.id) as Row | undefined;
+      .prepare(
+        "SELECT status, conclusion, updated_at, run_attempt FROM workflow_runs WHERE id = ? AND repo_id = ?",
+      )
+      .get(run.id, run.repoId) as Row | undefined;
     return (
       stored !== undefined &&
       stored["status"] === run.status &&
@@ -445,22 +447,23 @@ export class Store implements HttpCache {
 
   putRun(run: RunInput): void {
     // A backfill or an overlapping page can arrive after a newer observation of the same run.
-    this.#db
+    const write = this.#db
       .prepare(
         `INSERT INTO workflow_runs
            (id, repo_id, workflow_id, name, head_branch, head_sha, event, status, conclusion,
             run_attempt, created_at, run_started_at, updated_at, html_url)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
-           repo_id = excluded.repo_id, workflow_id = excluded.workflow_id, name = excluded.name,
+           workflow_id = excluded.workflow_id, name = excluded.name,
            head_branch = excluded.head_branch, head_sha = excluded.head_sha, event = excluded.event,
            status = excluded.status, conclusion = excluded.conclusion, run_attempt = excluded.run_attempt,
            created_at = excluded.created_at, run_started_at = excluded.run_started_at,
            updated_at = excluded.updated_at, html_url = excluded.html_url
-         WHERE excluded.run_attempt > run_attempt
-            OR (excluded.run_attempt = run_attempt
-                AND COALESCE(julianday(excluded.updated_at), -1) >= COALESCE(julianday(updated_at), -1)
-                AND (status IS NOT 'completed' OR excluded.status IS 'completed'))`,
+         WHERE repo_id = excluded.repo_id AND (
+           excluded.run_attempt > run_attempt
+           OR (excluded.run_attempt = run_attempt
+               AND COALESCE(julianday(excluded.updated_at), -1) >= COALESCE(julianday(updated_at), -1)
+               AND (status IS NOT 'completed' OR excluded.status IS 'completed')))`,
       )
       .run(
         run.id,
@@ -478,6 +481,13 @@ export class Store implements HttpCache {
         run.updatedAt,
         run.htmlUrl,
       );
+    // Ignore stale attempts, but a conflicting repository invalidates the entire page walk.
+    if (write.changes === 0) {
+      const conflict = this.#db
+        .prepare("SELECT 1 FROM workflow_runs WHERE id = ? AND repo_id <> ?")
+        .get(run.id, run.repoId);
+      if (conflict) throw new Error("Workflow run ID belongs to another repository. Retry collection.");
+    }
   }
 
   // --- Collection journal ---------------------------------------------------

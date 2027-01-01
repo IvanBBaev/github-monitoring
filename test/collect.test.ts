@@ -114,6 +114,33 @@ test("backfill refuses an impossible repository date before requesting history",
   assert.equal(store.getMeta("backfill.runs.1"), undefined);
 });
 
+test("a foreign workflow run rolls back the page and leaves both collection checkpoints due", async () => {
+  assert.deepEqual((await run({ areas: ["runs"], repos: ["me/app"] })).errors, []);
+  const before = store.completedRuns([1]);
+  const foreign = github.repos[0]!.runs![1]!;
+  const incoming = { id: 202, created_at: "2026-12-30T00:00:00Z" };
+  const other = github.repos[1]!;
+  const options = { areas: ["runs"], repos: [other.full_name] };
+  other.runs = [incoming, foreign];
+  const weekly = await run(options);
+  assert.match(weekly.errors[0]?.message ?? "", /another repository/);
+  assert.equal(store.getMeta("runs.deep.2"), undefined);
+  assert.deepEqual(store.completedRuns([2]), []);
+
+  const backfill = { ...options, backfill: { since: "2026-12" } };
+  other.runs = [incoming, { ...foreign, run_attempt: 2, conclusion: "success" }];
+  const history = await run(backfill);
+  assert.match(history.errors[0]?.message ?? "", /another repository/);
+  assert.equal(store.getMeta("backfill.runs.2"), undefined);
+  assert.deepEqual(store.completedRuns([1]), before);
+  assert.deepEqual(store.completedRuns([2]), []);
+
+  other.runs = [incoming];
+  assert.deepEqual((await run(backfill)).errors, []);
+  assert.equal(store.getMeta("backfill.runs.2"), "2026-12");
+  assert.equal(store.completedRuns([2])[0]?.id, incoming.id);
+});
+
 test("repository and run timestamps with offsets use their UTC day across a month boundary", async () => {
   const repo = github.repos[0]!;
   repo.created_at = "2026-03-01T00:30:00+02:00";

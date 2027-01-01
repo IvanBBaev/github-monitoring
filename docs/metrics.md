@@ -24,6 +24,9 @@ a view model. The CLI prints it; the webview draws it.
 ## CI
 
 Source: `workflow_runs`. Only runs with `status = completed` count unless stated.
+CI and overview order runs by the exact creation instant, including fractions of a
+millisecond. Equal instants use the higher run ID as the newer run. Neither report
+includes runs created after its clock.
 
 | Metric | Definition | Chart |
 |---|---|---|

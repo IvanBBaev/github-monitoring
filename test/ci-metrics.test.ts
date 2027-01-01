@@ -200,6 +200,22 @@ test("impossible interval dates leave the completed count intact but cannot unlo
   assert.equal(totals.durationMs, null);
 });
 
+test("sub-millisecond inversions do not provide the tenth duration sample", () => {
+  const rows = Array.from({ length: 9 }, (_, i) => run(i));
+  rows.push(
+    run(10, { createdAt: "2026-12-29T10:00:00.0001Z" }),
+    run(11, { runStartedAt: "2026-12-29T10:00:10.0001Z" }),
+    run(12, { updatedAt: "2026-12-30T07:00:00.0001-05:00" }),
+  );
+  const summary = () => ciReport(rows, [repo], "30d", "workflow", now).groups[0]!.totals;
+  assert.equal(summary().completed, 12);
+  assert.equal(summary().durationMs, null);
+  rows.push(
+    run(13, { runStartedAt: "2026-12-29T10:00:00.0100000000Z", updatedAt: "2026-12-29T10:00:00.020Z" }),
+  );
+  assert.equal(summary().durationMs?.median, 10000);
+});
+
 test("duration samples fit between creation and the report clock, including offset retries", () => {
   const rows = Array.from({ length: 9 }, (_, i) => run(i));
   rows.push(

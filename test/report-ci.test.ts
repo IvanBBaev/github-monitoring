@@ -677,6 +677,70 @@ test("overview orders equivalent UTC timestamp formats by instant before id", as
   assert.match(report.out, /me\/App,green,0,/);
 });
 
+test("CI and overview order different runs by exact creation time before ID", (t) => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  store.upsertRepo(repo, "current");
+  function add(id: number, workflowId: number, createdAt: string, conclusion: string | null) {
+    store.putRun(
+      run(id, 1, {
+        workflowId,
+        createdAt,
+        runStartedAt: createdAt,
+        updatedAt: createdAt,
+        status: conclusion === null ? "in_progress" : "completed",
+        conclusion,
+      }),
+    );
+  }
+
+  // Legacy input that crosses out of the four-digit UTC year range.
+  add(7, 9, "0000-01-01T00:30:00+01:00", "failure");
+  // The newer failure has a lower ID. Neither truncation nor rounding gives the right order.
+  add(9, 10, "2026-12-20T08:04:00.0001Z", "success");
+  add(8, 10, "2026-12-20T08:04:00.0009Z", "failure");
+  add(12, 11, "2026-12-20T08:04:00.0002Z", "success");
+  add(11, 11, "2026-12-20T07:04:00.0003-01:00", "failure");
+  add(10, 11, "2026-12-20T08:04:00.0004Z", null);
+  // Equal instants still use the higher ID, including across midnight.
+  add(13, 12, "2026-12-20T00:00:00.1000Z", "failure");
+  add(14, 12, "2026-12-19T23:00:00.1-01:00", "success");
+
+  const now = new Date("2026-12-20T08:04:00.001Z");
+  const report = ciReport(store.completedRuns([1]), store.listRepos(), "14d", "workflow", now);
+  assert.deepEqual(
+    report.red.map((row) => row.workflowId),
+    [10, 11],
+  );
+  assert.equal(report.red[0]?.since, "2026-12-20T08:04:00.0009Z");
+  const rows = overviewRows(store, [1], null, now);
+  assert.equal(
+    rows.some((row) => row.workflowId === 9),
+    false,
+  );
+  assert.equal(rows.find((row) => row.workflowId === 10)?.lastConclusion, "failure");
+  assert.equal(rows.find((row) => row.workflowId === 11)?.lastConclusion, "failure");
+  assert.equal(rows.find((row) => row.workflowId === 11)?.latestStatus, "in_progress");
+  assert.equal(rows.find((row) => row.workflowId === 12)?.lastConclusion, "success");
+});
+
+test("a success a fraction past the report clock cannot clear a failure exactly at the cutoff", (t) => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  store.upsertRepo(repo, "current");
+  const now = new Date("2026-12-20T08:04:00.120Z");
+  const failure = "2026-12-20T09:04:00.120000+01:00";
+  const future = "2026-12-20T08:04:00.120001Z";
+  store.putRun(
+    run(1, 1, { createdAt: failure, runStartedAt: failure, updatedAt: failure, conclusion: "failure" }),
+  );
+  store.putRun(run(2, 1, { createdAt: future, runStartedAt: future, updatedAt: future }));
+  const report = ciReport(store.completedRuns([1]), store.listRepos(), "14d", "workflow", now);
+  assert.equal(report.red[0]?.latest, failure);
+  assert.equal(report.groups[0]?.totals.completed, 1);
+  assert.equal(overviewRows(store, [1], null, now)[0]?.lastConclusion, "failure");
+});
+
 test("CI does not combine a previous repository name with runs from a new collection", () => {
   seed(run(1, 3, { conclusion: "failure" }));
   const reader = new Store(db);

@@ -1,4 +1,4 @@
-import { utcDay } from "../collect/utc-day.js";
+import { compareInstants, instantMillis, utcDay } from "../collect/utc-day.js";
 import type { RepoRow, RunInput } from "../store/store.js";
 import { next, reportWindow, startOf, type ReportRange } from "./range.js";
 
@@ -13,7 +13,7 @@ const events = new Set(["push", "pull_request", "schedule", "workflow_dispatch"]
 
 // Date.parse alone silently rolls a non-leap February 29 into March.
 function runTime(value: string): number {
-  return utcDay(value) === undefined ? NaN : Date.parse(value);
+  return utcDay(value) === undefined ? NaN : instantMillis(value);
 }
 
 function durations(rows: Point[], cutoff: number) {
@@ -24,7 +24,11 @@ function durations(rows: Point[], cutoff: number) {
     const end = runTime(run.updatedAt);
     // A retry can start long after creation, but the whole interval must
     // fit between the creation instant and the report clock.
-    if (timestamp <= start && start <= end && end <= cutoff) ms.push(end - start);
+    if (!(timestamp <= start && start <= end && end <= cutoff)) continue;
+    if (timestamp === start && compareInstants(run.createdAt, run.runStartedAt) > 0) continue;
+    if (start === end && compareInstants(run.runStartedAt, run.updatedAt) > 0) continue;
+    if (end === cutoff && compareInstants(run.updatedAt, new Date(cutoff).toISOString()) > 0) continue;
+    ms.push(end - start);
   }
   if (ms.length < 10) return null;
   ms.sort((a, b) => a - b);
@@ -86,6 +90,12 @@ function workflowName({ run }: Point) {
   return run.name || `Workflow #${run.workflowId}`;
 }
 
+function creationOrder(a: Point, b: Point) {
+  // Only parse the timestamps again when the cached milliseconds tie.
+  const delta = a.timestamp - b.timestamp;
+  return delta || compareInstants(a.run.createdAt, b.run.createdAt) || a.run.id - b.run.id;
+}
+
 // An older failing run still matters when the selected chart range is empty.
 // Compare completed runs in creation order, so retrying an older revision
 // cannot override the result of a more recent run on the same branch.
@@ -102,7 +112,7 @@ function redWorkflows(points: Point[]) {
   }
   return [...last.values()]
     .filter(({ run }) => isFailure(run.conclusion))
-    .sort((a, b) => b.timestamp - a.timestamp || b.run.id - a.run.id)
+    .sort((a, b) => creationOrder(b, a))
     .map((point) => ({
       repo: point.repo.fullName,
       workflow: workflowName(point),
@@ -127,9 +137,11 @@ export function ciReport(
     const repo = repoById.get(run.repoId);
     if (!repo || run.status !== "completed") continue;
     const timestamp = runTime(run.createdAt);
-    if (Number.isFinite(timestamp) && timestamp <= cutoff) points.push({ run, repo, timestamp });
+    if (!(Number.isFinite(timestamp) && timestamp <= cutoff)) continue;
+    if (timestamp === cutoff && compareInstants(run.createdAt, now.toISOString()) > 0) continue;
+    points.push({ run, repo, timestamp });
   }
-  points.sort((a, b) => a.timestamp - b.timestamp || a.run.id - b.run.id);
+  points.sort(creationOrder);
   const { from, today, bucket } = reportWindow(range, now, points[0]?.timestamp);
   const grouped = new Map<string, Point[]>();
   for (const point of points) {

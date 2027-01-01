@@ -1,4 +1,5 @@
 import type { GitHubClient } from "../github/client.js";
+import { isRepoName } from "../github/repo-name.js";
 import type { ApiRepo } from "../github/types.js";
 import type { Store } from "../store/store.js";
 
@@ -20,6 +21,7 @@ export async function collectRepos(
     for (const repo of page) {
       // SQLite would coerce a numeric string to an existing ID or assign a new ID to null.
       if (!Number.isSafeInteger(repo.id) || repo.id <= 0) throw new Error("Invalid repository ID.");
+      if (!isRepoName(repo.full_name)) throw new Error("Invalid repository full_name.");
       // Missing visibility must never be stored as public, even on an untracked repository.
       for (const field of ["private", "fork", "archived"] as const) {
         if (typeof repo[field] !== "boolean") throw new Error(`Invalid repository flag ${field}.`);

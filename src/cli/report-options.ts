@@ -1,10 +1,11 @@
+import { isRepoName } from "../core/github/repo-name.js";
 import type { Store } from "../core/store/store.js";
 import { UsageError, type Io } from "./io.js";
 
 export function repoNames(repos?: string[]) {
   const names = new Set<string>();
   for (const name of repos ?? []) {
-    if (!/^[a-z0-9][\w-]*\/(?!\.{1,2}$)[\w.-]+$/i.test(name)) {
+    if (!isRepoName(name)) {
       throw new UsageError("Use --repo owner/name.");
     }
     names.add(name.toLowerCase());

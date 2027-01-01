@@ -87,6 +87,8 @@ where `owner` is a random id of the process.
   The next collection can retry the listing.
 - The `private`, `fork` and `archived` flags must be booleans, even for untracked repositories.
   If a flag is missing or malformed, keep the previous listing until a complete response arrives.
+- Validate `full_name` against the same `owner/name` format as `--repo`. A malformed rename
+  leaves the previous listing intact, including repositories missing from this response.
 - Require a nonempty `default_branch` string without ASCII spaces or control characters.
   Keep the previous listing on an invalid response so that a broken branch name cannot hide
   a default-branch failure in CI or the overview.

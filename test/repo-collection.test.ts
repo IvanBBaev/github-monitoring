@@ -132,3 +132,19 @@ test("a broken default branch cannot hide a failure in stored CI and overview re
   assert.equal(report().groups[0]?.label, "other");
   assert.equal(overviewRows(store, [app.id], null, now)[0]?.lastConclusion, null);
 });
+
+test("a malformed rename cannot replace a selectable name or mark other repositories gone", async (t) => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  await refresh(store, [app, { ...app, id: 2, full_name: "me/other" }]);
+  const before = store.listRepos();
+  const dates = new Map<number, string>();
+  for (const full_name of [null, 1, "", "app", "/app", "me/", "me/..", "me/a/b", "me/app ", "me/app?x"]) {
+    await assert.rejects(refresh(store, [{ ...app, full_name }], dates), /Invalid repository full_name/);
+    assert.deepEqual(store.listRepos(), before);
+    assert.equal(dates.size, 0);
+  }
+  await refresh(store, [{ ...app, full_name: "Me-Team/.github" }], dates);
+  assert.equal(store.listRepos().find((row) => row.id === app.id)?.fullName, "Me-Team/.github");
+  assert.equal(dates.get(app.id), app.created_at);
+});

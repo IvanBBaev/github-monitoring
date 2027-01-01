@@ -70,3 +70,26 @@ test("invalid snapshot counts preserve the complete listing and same-day history
   assert.equal(dates.get(1), app.created_at);
   assert.equal(snapshots()[0]?.["stars"], 0);
 });
+
+test("a missing or mistyped flag cannot reclassify a repository, even when untracked", async (t) => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const other = { ...app, id: 2, full_name: "me/other", private: true, archived: true };
+  await refresh(store, [app, other]);
+  store.setTracked([other.full_name], false);
+  const before = store.listRepos();
+  const renamed = { ...app, full_name: "me/new" };
+  const dates = new Map<number, string>();
+  for (const bad of [{ private: undefined }, { private: null }, { fork: "false" }, { archived: 0 }]) {
+    await assert.rejects(refresh(store, [renamed, { ...other, ...bad }], dates), /Invalid repository flag/);
+    assert.deepEqual(store.listRepos(), before);
+    assert.equal(dates.size, 0);
+  }
+  await refresh(store, [renamed, { ...other, private: false, fork: true, archived: false }], dates);
+  const restored = store.listRepos().find((row) => row.id === other.id);
+  assert.equal(restored?.private, false);
+  assert.equal(restored?.fork, true);
+  assert.equal(restored?.archived, false);
+  assert.equal(restored?.tracked, false);
+  assert.equal(dates.get(other.id), other.created_at);
+});

@@ -85,6 +85,8 @@ where `owner` is a random id of the process.
 - Repository IDs must be positive safe integers. A repeated ID or case-insensitive full name signals a
   possible overlap between pages. Stop before replacing any metadata or snapshots.
   The next collection can retry the listing.
+- The `private`, `fork` and `archived` flags must be booleans, even for untracked repositories.
+  If a flag is missing or malformed, keep the previous listing until a complete response arrives.
 - A new repository gets `tracked` = `meta.track_new` (default 1). An existing row keeps its
   value.
 - Write one `repo_snapshots` row for today for every **tracked** repository from the same

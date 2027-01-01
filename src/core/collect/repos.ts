@@ -20,6 +20,10 @@ export async function collectRepos(
     for (const repo of page) {
       // SQLite would coerce a numeric string to an existing ID or assign a new ID to null.
       if (!Number.isSafeInteger(repo.id) || repo.id <= 0) throw new Error("Invalid repository ID.");
+      // Missing visibility must never be stored as public, even on an untracked repository.
+      for (const field of ["private", "fork", "archived"] as const) {
+        if (typeof repo[field] !== "boolean") throw new Error(`Invalid repository flag ${field}.`);
+      }
       // When entries move between pages, an overlap can hide a repository that is still present.
       const name = repo.full_name.toLowerCase();
       if (ids.has(repo.id) || names.has(name)) {

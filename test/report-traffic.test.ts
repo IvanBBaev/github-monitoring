@@ -194,6 +194,34 @@ test("text states collection limits, shows sparklines and strips terminal contro
   assert.doesNotMatch(weekly.out, /Day\tRepository\tUnique visitors/);
 });
 
+test("a renamed repository keeps its coverage and cannot hide another repository's gaps", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: anchor });
+  const store = new Store(db);
+  try {
+    store.upsertRepo(repo, "initial");
+    store.fillTrafficGaps(1, [day(2), day(1)]);
+    store.upsertRepo({ ...repo, fullName: "me/renamed" }, "current");
+    store.upsertRepo({ ...repo, id: 2, fullName: "me/other" }, "current");
+    store.putViews(2, [{ day: day(1), count: 0, uniques: 0 }]);
+    store.putClones(2, [{ day: day(0), count: 4, uniques: 2 }]);
+  } finally {
+    store.close();
+  }
+  const all = await cli("--range=all");
+  assert.equal(all.code, 0, all.err);
+  assert.match(all.out, /Total views: 0\tTotal clones: 4/);
+  assert.match(all.out, /Incomplete coverage before today/);
+  assert.match(all.out, /^me\/other\t1\/2\t0\/2$/m);
+  assert.doesNotMatch(all.out, /^me\/renamed\t/m);
+  const weekly = await cli("--range=90d");
+  assert.equal(weekly.code, 0, weekly.err);
+  assert.match(weekly.out, /^me\/renamed\t2\/89\t2\/89$/m);
+  assert.match(weekly.out, /^me\/other\t1\/89\t0\/89$/m);
+  const selected = await cli("--range=all", "--repo=me/renamed");
+  assert.equal(selected.code, 0, selected.err);
+  assert.doesNotMatch(selected.out, /Incomplete coverage/);
+});
+
 test("traffic trends distinguish missing buckets, measured zeros and small positive counts", async () => {
   const store = new Store(db);
   try {

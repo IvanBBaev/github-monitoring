@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { trafficReport } from "../src/core/metrics/traffic.js";
+import { trafficGaps, trafficReport } from "../src/core/metrics/traffic.js";
 import type { TrafficRows } from "../src/core/store/store.js";
 
 const now = new Date("2026-03-16T08:30:00Z");
@@ -62,6 +62,33 @@ test("views and clones add across repositories while unique counts stay separate
       { repo: "org/lib", visitors: 1, cloners: 2 },
     ],
   });
+});
+
+test("traffic gaps count completed UTC days separately, even inside partial weeks", () => {
+  const daily = [
+    visit("2026-03-16", 4),
+    visit("2026-03-15", 0),
+    { ...visit("2026-03-14", 1), clones: 0, cloneUniques: 0 },
+    { ...visit("2026-03-12", 0), views: null, viewUniques: null, clones: 2, cloneUniques: 1 },
+    visit("2026-03-15", 5, 3),
+    visit("2026-02-29", 8),
+    visit("2026-03-17", 4),
+    visit("2025-11-15", 4),
+  ];
+  const report = trafficReport({ ...empty, daily }, repos, "90d", now);
+  assert.deepEqual(trafficGaps(daily, repos, report), [
+    { repo: "me/app", days: 89, viewDays: 2, cloneDays: 2 },
+    { repo: "org/lib", days: 89, viewDays: 0, cloneDays: 0 },
+  ]);
+  assert.deepEqual(report.totals, { views: 5, clones: 2 });
+});
+
+test("a partial today alone does not trigger a coverage warning", () => {
+  const daily = [{ ...visit("2026-03-15", 0), clones: 0, cloneUniques: 0 }, visit("2026-03-16", 4)];
+  const selected = repos.slice(0, 1);
+  const report = trafficReport({ ...empty, daily }, selected, "all", now);
+  assert.deepEqual(trafficGaps(daily, selected, report), []);
+  assert.deepEqual(trafficGaps([], repos, trafficReport(empty, repos, "all", now)), []);
 });
 
 test("weeks begin on Monday UTC and neither weekly nor yearly ranges sum daily uniques", () => {

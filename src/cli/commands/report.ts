@@ -3,7 +3,7 @@ import { ciReport, type Stats } from "../../core/metrics/ci.js";
 import { overviewColumns, overviewReport, overviewStart } from "../../core/metrics/overview.js";
 import { overviewRows } from "../../core/store/overview.js";
 import { reportWindow } from "../../core/metrics/range.js";
-import { trafficReport } from "../../core/metrics/traffic.js";
+import { trafficGaps, trafficReport } from "../../core/metrics/traffic.js";
 import type { Store } from "../../core/store/store.js";
 import { EXIT, UsageError, plain, type Io } from "../io.js";
 
@@ -96,7 +96,7 @@ export function reportCommand(store: Store, io: Io, args: ReturnType<typeof pars
     const traffic = trafficReport(selection.rows, selection.repos, range, now);
     if (args.json) io.out(JSON.stringify(traffic, null, 2));
     else if (args.csv) writeTrafficCsv(io, traffic);
-    else writeTraffic(io, traffic);
+    else writeTraffic(io, traffic, trafficGaps(selection.rows.daily, selection.repos, traffic));
     return EXIT.ok;
   }
   const report = ciReport(selection.rows, selection.repos, range, by, now);
@@ -359,13 +359,20 @@ function writeRanking(io: Io, rows: Traffic["referrers"] | Traffic["pages"], utf
   }
 }
 
-function writeTraffic(io: Io, report: Traffic) {
+function writeTraffic(io: Io, report: Traffic, gaps: ReturnType<typeof trafficGaps>) {
   const utf8 = /utf-?8/i.test(io.env.LC_ALL || io.env.LC_CTYPE || io.env.LANG || "");
   io.out(`Traffic from stored GitHub data, ${report.from} to ${report.through} (${report.bucket}, UTC)`);
   io.out(
     "Today is partial. History starts up to 14 days before first collection. A dash means not collected.",
   );
   io.out(`Total views: ${report.totals.views ?? "-"}\tTotal clones: ${report.totals.clones ?? "-"}`);
+  if (gaps.length) {
+    io.out("Incomplete coverage before today. Totals include only recorded counts.");
+    io.out("Repository\tDays with view counts\tDays with clone counts");
+    for (const item of gaps) {
+      io.out(`${plain(item.repo)}\t${item.viewDays}/${item.days}\t${item.cloneDays}/${item.days}`);
+    }
+  }
   if (report.totals.views === null && report.totals.clones === null)
     io.out("No daily traffic in this range.");
   else {

@@ -179,6 +179,14 @@ completed run count as the scale for success, failure, cancelled and other.
 Only outcomes observed in that group appear. Timeouts and startup failures count
 as failures. A dot means zero occurrences and a blank means no completed runs.
 
+`report traffic` warns when a total omits measurements for completed UTC days.
+The terminal shows each affected repository under its current name, with separate
+fractions of days covered for views and clones. Recorded zeros count towards
+coverage. Today is still in progress and is excluded from both fractions.
+The denominator uses the report range even for weekly and monthly buckets.
+With `--range=all` it starts at the first observation among the selected
+repositories. The warning leaves the totals, exit code, JSON and CSV unchanged.
+
 On UTF-8 terminals, daily traffic trends pair the total views line with a line
 for unique visitors to each repository. Clones and unique cloners form a second
 pair. Each set shares a scale up to its highest daily value. A dot marks zero

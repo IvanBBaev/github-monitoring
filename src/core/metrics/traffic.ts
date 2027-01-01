@@ -2,7 +2,35 @@ import type { RepoRow, TrafficRows } from "../store/store.js";
 import { next, reportWindow, startOf, type ReportRange } from "./range.js";
 
 type Daily = TrafficRows["daily"][number];
+type Repository = Pick<RepoRow, "id" | "fullName">;
 const dayOf = (time: number) => new Date(time).toISOString().slice(0, 10);
+
+function validDay(day: string, from: string, through: string) {
+  if (day < from || day > through) return false;
+  const time = Date.parse(day);
+  return Number.isFinite(time) && dayOf(time) === day;
+}
+
+/** An aggregate can hide an unobserved repository or a gap within a week or month. */
+export function trafficGaps(
+  daily: readonly Daily[],
+  repos: readonly Repository[],
+  { from, through }: { from: string; through: string },
+) {
+  // Exclude today from both sides. A partial day is not a missed collection.
+  const days = (Date.parse(through) - Date.parse(from)) / 86_400_000;
+  const coverage = new Map(
+    repos.map(({ id, fullName }) => [id, { repo: fullName, days, viewDays: 0, cloneDays: 0 }]),
+  );
+  // The store has one row per repository and UTC day. Each side can be missing independently.
+  for (const row of daily) {
+    const item = coverage.get(row.repoId);
+    if (!item || row.day === through || !validDay(row.day, from, through)) continue;
+    if (row.views !== null) item.viewDays++;
+    if (row.clones !== null) item.cloneDays++;
+  }
+  return [...coverage.values()].filter((item) => item.viewDays < days || item.cloneDays < days);
+}
 
 function counts(rows: readonly Daily[]) {
   let views: number | null = null;
@@ -17,7 +45,7 @@ function counts(rows: readonly Daily[]) {
 /** GitHub reports unique counts per repository and day. Never sum them across either dimension. */
 export function trafficReport(
   rows: TrafficRows,
-  repos: readonly Pick<RepoRow, "id" | "fullName">[],
+  repos: readonly Repository[],
   range: ReportRange,
   now: Date,
 ) {
@@ -26,9 +54,7 @@ export function trafficReport(
   const floor = range === "all" ? "" : dayOf(reportWindow(range, now).from);
   let earliest = through;
   const included = ({ repoId, day }: { repoId: number; day: string }) => {
-    if (!names.has(repoId) || day < floor || day > through) return false;
-    const time = Date.parse(day);
-    if (!Number.isFinite(time) || dayOf(time) !== day) return false;
+    if (!names.has(repoId) || !validDay(day, floor, through)) return false;
     if (day < earliest) earliest = day;
     return true;
   };

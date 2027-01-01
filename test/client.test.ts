@@ -69,6 +69,47 @@ test("repository pages follow relative next relations without reading links insi
   assert.equal(cache.getCached(first)?.next, third);
 });
 
+test("a cached page cycle stops before another request and leaves the next walk usable", async () => {
+  const first = github.url + "/user/repos?per_page=100";
+  const second = first + "&page=2";
+  const cache = memoryCache();
+  cache.putCached(first, { etag: '"a"', body: "[1]", next: second });
+  cache.putCached(second, { etag: '"b"', body: "[2]", next: first + "#back" });
+  const api = client({
+    cache,
+    requestBudget: 4,
+    fetch: () => Promise.resolve(new Response(null, { status: 304 })),
+  });
+  const walk = async () => {
+    const ids: number[] = [];
+    for await (const page of api.pages<number>("/user/repos")) ids.push(...page);
+    return ids;
+  };
+  await assert.rejects(walk(), /Repeated GitHub page/);
+  assert.equal(api.requests, 2);
+  cache.putCached(second, { etag: '"c"', body: "[2]" });
+  assert.deepEqual(await walk(), [1, 2]);
+  assert.equal(api.requests, 4);
+});
+
+test("an empty next target cannot silently end repository discovery on a 200 or 304", async () => {
+  const first = github.url + "/user/repos?per_page=100";
+  for (const status of [200, 304]) {
+    const cache = memoryCache();
+    if (status === 304) cache.putCached(first, { etag: '"a"', body: "[1]", next: first + "&page=2" });
+    const headers = { link: '<>; rel="next"' };
+    const api = client({
+      cache,
+      requestBudget: 1,
+      fetch: () => Promise.resolve(new Response(status === 304 ? null : "[1]", { status, headers })),
+    });
+    const pages = api.pages<number>("/user/repos");
+    assert.deepEqual((await pages.next()).value, [1]);
+    await assert.rejects(pages.next(), /Repeated GitHub page/);
+    assert.equal(api.requests, 1);
+  }
+});
+
 test("pages unwraps a list that sits under a key", async () => {
   github.repos = [{ id: 1, full_name: "me/a", runs: [{ id: 7, created_at: "2026-12-01T10:00:00Z" }] }];
   const pages = [];

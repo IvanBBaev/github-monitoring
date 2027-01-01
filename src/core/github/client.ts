@@ -148,8 +148,15 @@ export class GitHubClient {
   /** Yields a list one page at a time, so the caller can stop early without paying for the rest. */
   async *pages<T>(path: string, options: PageOptions = {}): AsyncGenerator<T[], void, void> {
     let url: string | undefined = this.#url(path, { per_page: 100, ...options.query });
+    const visited = new Set<string>();
     let received = 0;
     while (url !== undefined) {
+      // Fragments are not sent over HTTP. A cached link back to a visited
+      // page must not consume the request budget or run an unlimited loop.
+      const page = new URL(url);
+      page.hash = "";
+      if (visited.has(page.href)) throw new Error("Repeated GitHub page. Retry the collection.");
+      visited.add(page.href);
       const response: RawResponse = await this.#getWithRetry(url, options);
       const items =
         options.itemsKey === undefined
@@ -329,7 +336,8 @@ function afterFullPage(url: string, count: number): string | undefined {
 function nextLink(header: string | null, base: string): string | undefined {
   if (header === null) return undefined;
   // A URL or quoted title can itself contain commas and apparent relation parameters.
-  const parts = /<([^<>]+)>|,|;\s*rel\s*=\s*("(?:[^"\\]|\\.)*"|[^",;\s]+)|"(?:[^"\\]|\\.)*"/gi;
+  // An empty target resolves to the current page. Let the cycle check reject it.
+  const parts = /<([^<>]*)>|,|;\s*rel\s*=\s*("(?:[^"\\]|\\.)*"|[^",;\s]+)|"(?:[^"\\]|\\.)*"/gi;
   let target: string | undefined;
   for (const [part, href, rel] of header.matchAll(parts)) {
     if (part === ",") target = undefined;

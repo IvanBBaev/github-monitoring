@@ -25,6 +25,9 @@ test("invalid repository commands leave the database directory untouched", async
     ["auto", "off", "extra"],
     ["auto", "maybe"],
     ["track", "me/App", "--all"],
+    ["track", "app"],
+    ["track", "me/app/extra"],
+    ["untrack", "me/App", "me/..", "--json"],
     ["untrack"],
     ["--all"],
     ["rename"],
@@ -60,6 +63,10 @@ test("tracking emits one JSON receipt for distinct case-insensitive targets and 
       },
       "2026-03-10T00:00:00Z",
     );
+    const invalid = await repos(db, "untrack", "me/App", "me/", "--json");
+    assert.equal(invalid.code, 2);
+    assert.deepEqual(invalid.out, []);
+    assert.equal(store.listRepos()[0]!.tracked, true);
     const partial = await repos(db, "untrack", "ME/app", "me/App", "Me/Missing", "me/missing", "--json");
     assert.equal(partial.code, 1);
     assert.deepEqual(partial.err, ["Not found: Me/Missing"]);

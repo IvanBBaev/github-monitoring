@@ -1,3 +1,4 @@
+import { isRepoName } from "../../core/github/repo-name.js";
 import type { Store } from "../../core/store/store.js";
 import { EXIT, UsageError, type Io } from "../io.js";
 
@@ -26,6 +27,7 @@ export function parseRepos(args: string[], all: boolean): ReposRequest {
       // spelling for diagnostics and count each target once.
       const unique = new Map<string, string>();
       for (const name of names) {
+        if (!isRepoName(name)) throw new UsageError(`Use repos ${action} owner/name.`);
         const key = name.toLowerCase();
         if (!unique.has(key)) unique.set(key, name);
       }

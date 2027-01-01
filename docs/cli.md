@@ -98,6 +98,8 @@ Names match the current repository list case-insensitively. If a name is reused,
 previous repository keeps its tracking choice. An unknown or disappeared name prints
 `Not found: <name>` and the exit code is 1. Known names are still applied.
 `track`/`untrack` with neither names nor `--all`, or with both, is a usage error.
+Each name must use the same `owner/name` format as `--repo`. A malformed argument
+returns exit code 2 before opening the database or changing any tracking choices.
 
 Repeated names count once, keeping the spelling of the first occurrence. With `--json`,
 `track` and `untrack` print one object with `action`, `names` (the requested names or

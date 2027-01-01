@@ -509,6 +509,19 @@ test("workflow refresh replaces only the selected list and keeps the original ru
   assert.equal(store.counts().runs, 3);
 });
 
+test("a blank workflow label leaves the run name visible without changing the saved list", async () => {
+  const app = github.repos[0]!;
+  const blank = " \t\u00a0";
+  app.workflows = [{ ...workflow(1), name: blank }];
+  assert.deepEqual((await run()).errors, []);
+  assert.equal(store.completedRuns([1])[0]?.name, "CI");
+  assert.deepEqual(store.query("SELECT name FROM workflows WHERE id = 1"), [{ name: blank }]);
+
+  app.workflows[0]!.name = "  Build CI  ";
+  assert.deepEqual((await run({ areas: ["workflows"] })).errors, []);
+  assert.equal(store.completedRuns([1])[0]?.name, "  Build CI  ");
+});
+
 test("a blocked second workflow page leaves the previous complete list until a retry", async () => {
   const selected = { areas: ["workflows"], repos: ["me/app"] };
   github.repos[0]!.workflows = [workflow(900)];

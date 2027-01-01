@@ -48,6 +48,10 @@ success, even when that failure predates the chart range. It rounds down to whol
 seconds, minutes, hours or days and keeps the original timestamps alongside the age.
 JSON and CSV retain the exact `since` and `latest` values.
 
+Workflow groups and the red list use the current workflow name. If it is missing or
+contains only whitespace, they use the name recorded with the run. If that is blank
+too, they show `Workflow #<id>`. The original names stay in the export.
+
 ## Traffic
 
 Source: `traffic_daily`, `traffic_referrers`, `traffic_paths`.

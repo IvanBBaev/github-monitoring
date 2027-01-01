@@ -60,6 +60,17 @@ test("no data, invalid timestamps, pending runs and unselected repositories give
   assert.deepEqual(ciReport([], [repo], "all", "repo", now).groups, []);
 });
 
+test("CI groups and failing workflows use the same fallback for a blank run name", () => {
+  for (const name of [null, "", " \t\u00a0", "Build package"]) {
+    const failed = run(1, { name, conclusion: "failure" });
+    const report = ciReport([failed], [repo], "14d", "workflow", now);
+    const expected = name === "Build package" ? name : "Workflow #10";
+    assert.equal(report.groups[0]?.label, `team/reader / ${expected} (10)`);
+    assert.equal(report.red[0]?.workflow, expected);
+    assert.equal(report.red[0]?.url, failed.htmlUrl);
+  }
+});
+
 test("cancelled and skipped do not dilute success, and reruns count only on success", () => {
   const rows = [
     "success",

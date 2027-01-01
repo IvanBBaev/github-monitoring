@@ -87,7 +87,7 @@ function workflowKey({ run }: Point) {
 }
 
 function workflowName({ run }: Point) {
-  return run.name || `Workflow #${run.workflowId}`;
+  return run.name?.trim() ? run.name : `Workflow #${run.workflowId}`;
 }
 
 function creationOrder(a: Point, b: Point) {

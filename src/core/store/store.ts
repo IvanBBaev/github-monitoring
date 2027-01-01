@@ -418,17 +418,24 @@ export class Store implements HttpCache {
   /** Latest completed attempts for the selected repositories, including history before a report window. */
   completedRuns(repoIds: readonly number[]): RunInput[] {
     if (repoIds.length === 0) return [];
-    return this.query(
-      `SELECT r.id, r.repo_id AS repoId, workflow_id AS workflowId,
-              COALESCE(NULLIF(w.name, ''), r.name) AS name, head_branch AS headBranch,
+    const rows = this.#db
+      .prepare(
+        `SELECT r.id, r.repo_id AS repoId, workflow_id AS workflowId,
+              w.name AS workflowName, r.name, head_branch AS headBranch,
               head_sha AS headSha, event, status, conclusion, run_attempt AS runAttempt,
               created_at AS createdAt, run_started_at AS runStartedAt, updated_at AS updatedAt,
               html_url AS htmlUrl
          FROM workflow_runs AS r LEFT JOIN workflows AS w ON w.id = r.workflow_id AND w.repo_id = r.repo_id
         WHERE status = 'completed' AND r.repo_id IN (SELECT value FROM json_each(?))
         ORDER BY r.repo_id, created_at, r.id`,
-      JSON.stringify(repoIds),
-    ) as unknown as RunInput[];
+      )
+      .all(JSON.stringify(repoIds)) as unknown as (RunInput & { workflowName: string | null })[];
+    // Whitespace alone is not a label. Keep the original spelling of a usable
+    // name, including in older snapshots written before the latest collection.
+    return rows.map(({ workflowName, ...run }) => {
+      if (workflowName?.trim()) run.name = workflowName;
+      return run;
+    });
   }
 
   /** Whether the stored run already says the same, which lets the collector stop paging. */

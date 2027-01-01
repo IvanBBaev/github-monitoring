@@ -372,6 +372,67 @@ test("malformed headers cannot replace a serializable rate snapshot", async () =
   await assert.rejects(api.get("/user"), RateLimitError);
 });
 
+test("a refusal uses its own reset without replacing the last complete snapshot", async () => {
+  for (const status of [403, 429]) {
+    let time = 0;
+    const headers = new Headers({
+      "x-ratelimit-limit": "5000",
+      "x-ratelimit-remaining": "4000",
+      "x-ratelimit-reset": "20",
+    });
+    let reply = 200;
+    const api = client({
+      now: () => time,
+      fetch: () => Promise.resolve(new Response("{}", { status: reply, headers })),
+    });
+    await api.get("/user");
+    reply = status;
+    headers.delete("x-ratelimit-limit");
+    headers.set("x-ratelimit-remaining", "0");
+    headers.set("x-ratelimit-reset", "40");
+    await assert.rejects(api.get("/user"), (error: unknown) => {
+      assert.ok(error instanceof RateLimitError);
+      assert.equal(error.status, status);
+      assert.equal(error.resetAt?.getTime(), 40_000);
+      return true;
+    });
+    assert.deepEqual(api.rateLimit, { limit: 5000, remaining: 4000, resetAt: new Date(20_000) });
+    time = 21_000;
+    await assert.rejects(api.get("/user"), { name: "RateLimitError", status: 0, resetAt: new Date(40_000) });
+    assert.equal(api.requests, 2);
+  }
+});
+
+test("a first refusal can name a reset without a total and Retry-After still wins", async () => {
+  for (const delay of [undefined, "5"]) {
+    const headers = new Headers({ "x-ratelimit-remaining": "0", "x-ratelimit-reset": "40" });
+    if (delay !== undefined) headers.set("retry-after", delay);
+    const api = client({
+      now: () => 1_000,
+      fetch: () => Promise.resolve(new Response(null, { status: 429, headers })),
+    });
+    await assert.rejects(api.get("/user"), {
+      name: "RateLimitError",
+      resetAt: new Date(delay === undefined ? 40_000 : 6_000),
+    });
+    assert.equal(api.rateLimit, undefined);
+  }
+});
+
+test("a refusal with no usable reset cannot inherit an older deadline", async () => {
+  for (const reset of [undefined, "invalid", "0", "253402300800", "8640000000001"]) {
+    const headers = new Headers({ "x-ratelimit-remaining": "0" });
+    if (reset !== undefined) headers.set("x-ratelimit-reset", reset);
+    const api = client({
+      now: () => 0,
+      fetch: () => Promise.resolve(new Response(null, { status: 403, headers })),
+    });
+    api.rateLimit = { limit: 5000, remaining: 4000, resetAt: new Date(20_000) };
+    await assert.rejects(api.get("/user"), { name: "RateLimitError", resetAt: undefined });
+    assert.equal(api.rateLimit.resetAt.getTime(), 20_000);
+  }
+});
+
 test("an omitted total cannot bypass the reserve", async () => {
   const headers = { "x-ratelimit-remaining": "1", "x-ratelimit-reset": "20" };
   let time = 0;

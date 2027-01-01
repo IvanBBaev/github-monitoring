@@ -227,7 +227,9 @@ export class GitHubClient {
     if (this.#remainingBudget !== undefined) this.#remainingBudget--;
     this.requests++;
     const response = await this.#fetch(url, init);
-    this.#readRateLimit(response.headers);
+    // Keep this response's deadline across the body read. The status snapshot
+    // can belong to a different request, even when both sets of headers are valid.
+    const responseReset = this.#readRateLimit(response.headers);
 
     if (response.status === 304 && cached) {
       this.notModified++;
@@ -247,7 +249,7 @@ export class GitHubClient {
       const retryAfter = response.headers.get("retry-after");
       if (response.headers.get("x-ratelimit-remaining") === "0" || retryAfter !== null) {
         const resetAt =
-          retryAfter !== null ? new Date(this.#now() + Number(retryAfter) * 1000) : this.rateLimit?.resetAt;
+          retryAfter !== null ? new Date(this.#now() + Number(retryAfter) * 1000) : responseReset;
         throw new RateLimitError(response.status, method, url, messageOf(text), resetAt);
       }
       // A 429 can arrive without a retry time while primary quota remains.
@@ -267,7 +269,7 @@ export class GitHubClient {
     return { status: response.status, data: text === "" ? undefined : (JSON.parse(text) as unknown), next };
   }
 
-  #readRateLimit(headers: Headers): void {
+  #readRateLimit(headers: Headers): Date | undefined {
     // Collection finalization serializes this snapshot. An invalid Date would
     // roll back an otherwise successful collection when toISOString() runs.
     const limit = headerCount(headers.get("x-ratelimit-limit"));
@@ -282,10 +284,12 @@ export class GitHubClient {
       this.#depleted = { remaining, resetAt };
     }
     // Keep the reserve above independent of whether status can show this snapshot.
-    if (limit !== undefined && remaining <= limit && resetAt.getUTCFullYear() <= 9999) {
+    if (resetAt.getUTCFullYear() > 9999) return;
+    if (limit !== undefined && remaining <= limit) {
       this.rateLimit = { limit, remaining, resetAt };
       rateObservations.getStore()?.set(this, this.rateLimit);
     }
+    return resetAt;
   }
 }
 

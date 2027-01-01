@@ -73,11 +73,11 @@ export function toRow(repoId: number, run: ApiRun): RunInput {
   ] as const) {
     if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`Invalid workflow run field ${field}.`);
   }
-  // CI and overview compare these tokens verbatim. Keep null and new GitHub values,
-  // but do not let malformed retries silently remove a known failure from both reports.
-  for (const field of ["status", "conclusion", "head_branch"] as const) {
+  // Keep unfamiliar states and nullable fields. A revision must be present
+  // from the first observation so later attempts can be matched against it.
+  for (const field of ["status", "conclusion", "head_branch", "head_sha"] as const) {
     const value = run[field];
-    if (value === null) continue;
+    if (value === null && field !== "head_sha") continue;
     if (typeof value !== "string" || !value || [...value].some((ch) => ch <= " " || ch === "\x7f")) {
       throw new Error(`Invalid workflow run field ${field}.`);
     }

@@ -22,7 +22,7 @@ async function setup(t: TestContext) {
       areas: ["runs"],
       backfill: backfill ? { since: "2026-12" } : undefined,
     });
-  return { store, runs, refresh };
+  return { github, store, runs, refresh };
 }
 
 test("a run cannot move to another workflow during refresh or backfill", async (t) => {
@@ -101,6 +101,100 @@ test("a retry cannot move an old revision ahead of a newer failure", async (t) =
   assert.ok(store.hasRun({ ...retry, createdAt: runs[0].created_at }));
   assert.equal(store.getMeta("backfill.runs.1"), "2026-12");
   assert.equal(report().red[0]?.latest, newer);
+});
+
+test("a success on another revision cannot clear a failure or count as a flaky run", async (t) => {
+  const { store, runs, refresh } = await setup(t);
+  runs[0]!.head_sha = "abc";
+  assert.deepEqual((await refresh("2026-12-23")).errors, []);
+  const before = store.completedRuns([1]);
+  const now = new Date("2026-12-30T08:00:00Z");
+  const report = () => ciReport(store.completedRuns([1]), store.listRepos(), "14d", "workflow", now);
+
+  // Only the revision differs. The daily page must not be classified as unchanged.
+  runs[0]!.head_sha = "def";
+  assert.equal(store.hasRun({ ...before[0]!, headSha: "def" }), false);
+  assert.match((await refresh("2026-12-24")).errors[0]!.message, /revision changed/);
+
+  // Roll back the newer workflow encountered first in the same response.
+  runs.push({ id: 9, created_at: "2026-12-28T08:00:00Z", workflow_id: 2 });
+  runs[0] = { ...runs[0]!, run_attempt: 2, conclusion: "success", updated_at: "2026-12-27T08:00:00Z" };
+  for (const backfill of [false, true]) {
+    const result = await refresh("2026-12-30", backfill);
+    assert.match(result.errors[0]!.message, /revision changed/);
+    assert.deepEqual(store.completedRuns([1]), before);
+    assert.equal(store.getMeta("runs.deep.1"), "2026-12-23");
+    assert.equal(store.getMeta("backfill.runs.1"), undefined);
+    assert.equal(report().red.length, 1);
+    assert.equal(report().groups[0]?.totals.flaky, 0);
+    assert.equal(overviewRows(store, [1], null, now)[0]?.lastConclusion, "failure");
+  }
+
+  runs[0].head_sha = "ABC";
+  assert.deepEqual((await refresh("2026-12-30", true)).errors, []);
+  const retry = store.completedRuns([1]).find((run) => run.id === 8)!;
+  assert.equal(retry.headSha, "abc");
+  assert.ok(store.hasRun({ ...retry, headSha: "ABC" }));
+  assert.equal(store.getMeta("backfill.runs.1"), "2026-12");
+  assert.equal(report().red.length, 0);
+  assert.equal(report().groups[0]?.totals.flaky, 1);
+});
+
+test("a conflicting revision on overlapping pages rolls back in either attempt order", async (t) => {
+  const { github, store, runs, refresh } = await setup(t);
+  const original = {
+    ...runs[0]!,
+    workflow_id: 1,
+    name: "CI",
+    head_branch: "main",
+    head_sha: "abc",
+    event: "push",
+    status: "completed",
+    run_attempt: 1,
+    updated_at: runs[0]!.created_at,
+    html_url: "https://example.invalid/runs/8",
+  };
+  const retry = { ...original, run_attempt: 2, conclusion: "success", head_sha: "def" };
+  const pages = (first: FakeRun, second: FakeRun) => {
+    github.failures.set("/repos/me/app/actions/runs", {
+      status: 200,
+      body: JSON.stringify({ total_count: 2, workflow_runs: [{ ...original, id: 9 }, first] }),
+      headers: { link: `<${github.url}/second>; rel="next"` },
+    });
+    github.failures.set("/second", {
+      status: 200,
+      body: JSON.stringify({ total_count: 2, workflow_runs: [second] }),
+    });
+  };
+  for (const [first, second] of [
+    [retry, original],
+    [original, retry],
+  ] as const) {
+    pages(first, second);
+    for (const backfill of [false, true]) {
+      assert.match((await refresh("2026-12-30", backfill)).errors[0]!.message, /revision changed/);
+      assert.equal(store.counts().runs, 0);
+      assert.equal(store.getMeta("runs.deep.1"), undefined);
+      assert.equal(store.getMeta("backfill.runs.1"), undefined);
+    }
+  }
+
+  pages({ ...retry, head_sha: "ABC" }, original);
+  assert.deepEqual((await refresh("2026-12-30", true)).errors, []);
+  assert.equal(store.counts().runs, 2);
+  assert.equal(store.completedRuns([1]).find((run) => run.id === 8)?.runAttempt, 2);
+  assert.equal(store.getMeta("backfill.runs.1"), "2026-12");
+});
+
+test("an unreadable revision cannot become the baseline for a new run", async (t) => {
+  const { store, runs, refresh } = await setup(t);
+  for (const head_sha of [null, 123, "", "ab c", "abc\x00def"]) {
+    Object.assign(runs[0]!, { head_sha });
+    const result = await refresh("2026-12-30", true);
+    assert.match(result.errors[0]!.message, /Invalid workflow run field head_sha/);
+    assert.equal(store.getMeta("backfill.runs.1"), undefined);
+    assert.equal(store.counts().runs, 0);
+  }
 });
 
 test("malformed retry states cannot clear a known failure in CI or overview", async (t) => {

@@ -435,10 +435,10 @@ export class Store implements HttpCache {
     const stored = this.#db
       .prepare(
         `SELECT status, conclusion, updated_at, run_attempt FROM workflow_runs
-         WHERE id = ? AND repo_id = ? AND workflow_id = ?
+         WHERE id = ? AND repo_id = ? AND workflow_id = ? AND head_sha = ? COLLATE NOCASE
            AND (created_at = ? OR julianday(created_at) = julianday(?))`,
       )
-      .get(run.id, run.repoId, run.workflowId, run.createdAt, run.createdAt) as Row | undefined;
+      .get(run.id, run.repoId, run.workflowId, run.headSha, run.createdAt, run.createdAt) as Row | undefined;
     return (
       stored !== undefined &&
       stored["status"] === run.status &&
@@ -450,7 +450,7 @@ export class Store implements HttpCache {
 
   putRun(run: RunInput): void {
     // A retry can start later, but creation orders revisions in both CI reports.
-    // Keep the original timestamp even if a later response uses another UTC offset.
+    // Keep the original timestamp and revision across offsets and changes of letter case.
     const write = this.#db
       .prepare(
         `INSERT INTO workflow_runs
@@ -459,11 +459,12 @@ export class Store implements HttpCache {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            name = excluded.name,
-           head_branch = excluded.head_branch, head_sha = excluded.head_sha, event = excluded.event,
+           head_branch = excluded.head_branch, event = excluded.event,
            status = excluded.status, conclusion = excluded.conclusion, run_attempt = excluded.run_attempt,
            run_started_at = excluded.run_started_at,
            updated_at = excluded.updated_at, html_url = excluded.html_url
          WHERE repo_id = excluded.repo_id AND workflow_id = excluded.workflow_id
+           AND head_sha = excluded.head_sha COLLATE NOCASE
            AND (created_at = excluded.created_at OR julianday(created_at) = julianday(excluded.created_at))
            AND (
              excluded.run_attempt > run_attempt
@@ -487,15 +488,16 @@ export class Store implements HttpCache {
         run.updatedAt,
         run.htmlUrl,
       );
-    // Ignore stale attempts, but a run cannot move between repositories or workflows on retry.
+    // Even an older attempt must belong to the same repository, workflow and revision.
+    // Otherwise a conflicting retry would be accepted only when its page arrived first.
     if (write.changes === 0) {
       const owner = this.#db
         .prepare(
-          `SELECT repo_id, workflow_id, run_attempt,
+          `SELECT repo_id, workflow_id, run_attempt, head_sha = ? COLLATE NOCASE AS same_revision,
                   (created_at = ? OR julianday(created_at) = julianday(?)) AS same_creation
              FROM workflow_runs WHERE id = ?`,
         )
-        .get(run.createdAt, run.createdAt, run.id) as Row | undefined;
+        .get(run.headSha, run.createdAt, run.createdAt, run.id) as Row | undefined;
       if (owner && owner["repo_id"] !== run.repoId) {
         throw new Error("Workflow run ID belongs to another repository. Retry collection.");
       }
@@ -504,6 +506,9 @@ export class Store implements HttpCache {
       }
       if (owner && run.runAttempt >= Number(owner["run_attempt"]) && !owner["same_creation"]) {
         throw new Error("Workflow run creation time changed. Retry collection.");
+      }
+      if (owner && !owner["same_revision"]) {
+        throw new Error("Workflow run revision changed. Retry collection.");
       }
     }
   }

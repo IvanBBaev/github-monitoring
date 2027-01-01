@@ -55,6 +55,37 @@ test("a late start time repairs an unchanged run without leaking across attempts
 });
 
 for (const backfill of [false, true]) {
+  test(`${backfill ? "backfill" : "refresh"} applies a late branch to both CI reports`, async (t) => {
+    const { store, runs, refresh } = await setup(t);
+    const run = runs[0]!;
+    const now = new Date("2026-12-30T08:00:00Z");
+    const report = () => ciReport(store.completedRuns([1]), store.listRepos(), "14d", "branch", now);
+    const latest = () => overviewRows(store, [1], null, now)[0]?.lastConclusion;
+    run.updated_at = "2026-12-20T08:04:00Z";
+    run.head_branch = null;
+    assert.deepEqual((await refresh("2026-12-23")).errors, []);
+    assert.equal(report().groups[0]?.label, "other");
+    assert.equal(report().red.length, 0);
+
+    run.head_branch = "main";
+    assert.deepEqual((await refresh("2026-12-24", backfill)).errors, []);
+    assert.equal(report().groups[0]?.label, "default");
+    assert.equal(report().red.length, 1);
+    assert.equal(latest(), "failure");
+
+    // A stale page cannot hide a known default-branch failure.
+    run.head_branch = "feature";
+    run.updated_at = "2026-12-20T08:03:59Z";
+    assert.deepEqual((await refresh("2026-12-25")).errors, []);
+    assert.equal(latest(), "failure");
+    run.updated_at = "2026-12-20T08:04:00Z";
+    assert.deepEqual((await refresh("2026-12-26")).errors, []);
+    assert.equal(report().red.length, 0);
+    assert.equal(report().groups[0]?.label, "other");
+    assert.equal(latest(), null);
+    assert.equal(store.counts().runs, 1);
+  });
+
   test(`${backfill ? "backfill" : "refresh"} keeps a tied start without reopening a completed run`, async (t) => {
     const { github, store, runs, refresh } = await setup(t);
     const actual = "2026-12-20T08:10:00Z";
@@ -109,7 +140,11 @@ test("an impossible start cannot replace a known duration or advance a checkpoin
   run.run_started_at = "2026-12-20T09:10:00+01:00";
   assert.deepEqual((await refresh("2026-12-23")).errors, []);
   const before = store.completedRuns([1]);
-  for (const invalid of ["2026-12-20T08:59:59+01:00", "2026-12-20T08:13:00.001Z"]) {
+  for (const invalid of [
+    "2026-12-20T08:59:59+01:00",
+    "2026-12-20T08:13:00.001Z",
+    "2026-12-20T08:13:00.0009Z",
+  ]) {
     run.run_started_at = invalid;
     for (const backfill of [false, true]) {
       assert.match((await refresh("2026-12-30", backfill)).errors[0]!.message, /run_started_at/);
@@ -118,6 +153,43 @@ test("an impossible start cannot replace a known duration or advance a checkpoin
       assert.equal(store.getMeta("backfill.runs.1"), undefined);
     }
   }
+});
+
+test("extra fractional digits cannot turn an older observation into a newer one", async (t) => {
+  const { store, runs, refresh } = await setup(t);
+  const run = runs[0]!;
+  run.updated_at = "2026-12-20T08:04:00.020Z";
+  assert.deepEqual((await refresh("2026-12-23")).errors, []);
+  run.head_branch = "feature";
+  run.updated_at = "2026-12-20T08:04:00.0100000000Z";
+  assert.deepEqual((await refresh("2026-12-24")).errors, []);
+  assert.equal(store.completedRuns([1])[0]?.headBranch, "main");
+  run.updated_at = "2026-12-20T09:04:00.0200000001+01:00";
+  assert.deepEqual((await refresh("2026-12-25")).errors, []);
+  assert.equal(store.completedRuns([1])[0]?.headBranch, "feature");
+});
+
+test("a stale fraction of a millisecond cannot alter the branch or supply a tied start", async (t) => {
+  const { store, runs, refresh } = await setup(t);
+  const run = runs[0]!;
+  run.run_started_at = null;
+  run.updated_at = "2026-12-20T08:04:00.0004Z";
+  assert.deepEqual((await refresh("2026-12-23")).errors, []);
+  const before = store.completedRuns([1]);
+
+  run.head_branch = "feature";
+  run.updated_at = "2026-12-20T08:04:00.0001Z";
+  run.run_started_at = run.created_at;
+  assert.deepEqual((await refresh("2026-12-24")).errors, []);
+  assert.deepEqual(store.completedRuns([1]), before);
+  run.status = "in_progress";
+  run.conclusion = null;
+  assert.deepEqual((await refresh("2026-12-25")).errors, []);
+  assert.deepEqual(store.completedRuns([1]), before);
+
+  run.updated_at = "2026-12-20T09:04:00.000400+01:00";
+  assert.deepEqual((await refresh("2026-12-26")).errors, []);
+  assert.deepEqual(store.completedRuns([1]), [{ ...before[0], runStartedAt: run.created_at }]);
 });
 
 test("a run cannot move to another workflow during refresh or backfill", async (t) => {

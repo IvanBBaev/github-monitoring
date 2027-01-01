@@ -121,8 +121,10 @@ where `owner` is a random id of the process.
 
 - Page through `/repos/{o}/{r}/actions/runs`, newest first.
 - For each run ask `store.hasRun`. The repository, workflow, revision, creation instant, `status`,
-  `conclusion`, `updated_at` and `run_attempt` must match the stored row. A supplied
-  `run_started_at` must also match for the page to count as unchanged.
+  `conclusion`, `head_branch`, `updated_at` and `run_attempt` must match the stored row.
+  A branch correction can change which failures appear on the default branch without
+  changing the run timestamp. A supplied `run_started_at` must also match for the
+  page to count as unchanged.
 - **Stop when a whole page changed nothing**, or after `maxRunPages` pages.
 - Require a stable nonnegative integer `total_count` across pages. At the end of the
   list, the distinct run IDs must match that count. Only the two deliberate stops
@@ -140,7 +142,8 @@ where `owner` is a random id of the process.
   changed. A missing start preserves a known start only within the same attempt. At
   the same update instant an active copy can supply a missing start without reopening
   a completed run. Invalid starts, including those outside the creation and update
-  instants, leave the previous runs and checkpoint intact.
+  instants, leave the previous runs and checkpoint intact. Workflow timestamp comparisons
+  retain fractional seconds beyond milliseconds, including across UTC offsets.
 - A retry starts at a new time but retains the original `created_at`. An equivalent UTC
   offset is accepted. A changed creation instant on the same or a higher attempt rolls
   back the refresh or backfill month, keeping its checkpoint and CI ordering intact.

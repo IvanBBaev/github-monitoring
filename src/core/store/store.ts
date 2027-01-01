@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { compareInstants } from "../collect/utc-day.js";
 import type { CachedResponse, HttpCache } from "../github/client.js";
 import { MIGRATIONS } from "./migrations.js";
 
@@ -434,14 +435,16 @@ export class Store implements HttpCache {
   hasRun(run: RunInput): boolean {
     const stored = this.#db
       .prepare(
-        `SELECT status, conclusion, updated_at, run_attempt, run_started_at FROM workflow_runs
-         WHERE id = ? AND repo_id = ? AND workflow_id = ? AND head_sha = ? COLLATE NOCASE
-           AND (created_at = ? OR julianday(created_at) = julianday(?))`,
+        `SELECT status, conclusion, updated_at, run_attempt, run_started_at, head_branch, created_at
+         FROM workflow_runs
+         WHERE id = ? AND repo_id = ? AND workflow_id = ? AND head_sha = ? COLLATE NOCASE`,
       )
-      .get(run.id, run.repoId, run.workflowId, run.headSha, run.createdAt, run.createdAt) as Row | undefined;
+      .get(run.id, run.repoId, run.workflowId, run.headSha) as Row | undefined;
     return (
       stored !== undefined &&
+      compareInstants(String(stored["created_at"]), run.createdAt) === 0 &&
       stored["status"] === run.status &&
+      stored["head_branch"] === run.headBranch &&
       stored["conclusion"] === run.conclusion &&
       stored["updated_at"] === run.updatedAt &&
       (run.runStartedAt === null || stored["run_started_at"] === run.runStartedAt) &&
@@ -458,22 +461,7 @@ export class Store implements HttpCache {
            (id, repo_id, workflow_id, name, head_branch, head_sha, event, status, conclusion,
             run_attempt, created_at, run_started_at, updated_at, html_url)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           name = excluded.name,
-           head_branch = excluded.head_branch, event = excluded.event,
-           status = excluded.status, conclusion = excluded.conclusion, run_attempt = excluded.run_attempt,
-           run_started_at = CASE WHEN excluded.run_attempt = run_attempt
-                                 THEN COALESCE(excluded.run_started_at, run_started_at)
-                                 ELSE excluded.run_started_at END,
-           updated_at = excluded.updated_at, html_url = excluded.html_url
-         WHERE repo_id = excluded.repo_id AND workflow_id = excluded.workflow_id
-           AND head_sha = excluded.head_sha COLLATE NOCASE
-           AND (created_at = excluded.created_at OR julianday(created_at) = julianday(excluded.created_at))
-           AND (
-             excluded.run_attempt > run_attempt
-             OR (excluded.run_attempt = run_attempt
-                 AND COALESCE(julianday(excluded.updated_at), -1) >= COALESCE(julianday(updated_at), -1)
-                 AND (status IS NOT 'completed' OR excluded.status IS 'completed')))`,
+         ON CONFLICT(id) DO NOTHING`,
       )
       .run(
         run.id,
@@ -491,40 +479,65 @@ export class Store implements HttpCache {
         run.updatedAt,
         run.htmlUrl,
       );
-    // Even an older attempt must belong to the same repository, workflow and revision.
-    // Otherwise a conflicting retry would be accepted only when its page arrived first.
-    if (write.changes === 0) {
-      const owner = this.#db
-        .prepare(
-          `SELECT repo_id, workflow_id, run_attempt, head_sha = ? COLLATE NOCASE AS same_revision,
-                  (created_at = ? OR julianday(created_at) = julianday(?)) AS same_creation
-             FROM workflow_runs WHERE id = ?`,
-        )
-        .get(run.headSha, run.createdAt, run.createdAt, run.id) as Row | undefined;
-      if (owner && owner["repo_id"] !== run.repoId) {
-        throw new Error("Workflow run ID belongs to another repository. Retry collection.");
-      }
-      if (owner && owner["workflow_id"] !== run.workflowId) {
-        throw new Error("Workflow run ID belongs to another workflow. Retry collection.");
-      }
-      if (owner && run.runAttempt >= Number(owner["run_attempt"]) && !owner["same_creation"]) {
-        throw new Error("Workflow run creation time changed. Retry collection.");
-      }
-      if (owner && !owner["same_revision"]) {
-        throw new Error("Workflow run revision changed. Retry collection.");
-      }
-      // Overlapping pages can show active and completed states at the same
-      // instant. Only fill the missing start, never reopen the completed run.
-      if (run.runStartedAt !== null && run.status !== "completed") {
-        this.#db
-          .prepare(
-            `UPDATE workflow_runs SET run_started_at = ?
-             WHERE id = ? AND run_attempt = ? AND status = 'completed' AND run_started_at IS NULL
-               AND julianday(updated_at) = julianday(?)`,
-          )
-          .run(run.runStartedAt, run.id, run.runAttempt, run.updatedAt);
+    if (write.changes !== 0) return;
+
+    // Collection and backfill hold the transaction throughout. Compare the
+    // stored timestamps in JS because SQLite rounds julianday to milliseconds.
+    const owner = this.#db
+      .prepare(
+        `SELECT repo_id, workflow_id, run_attempt, head_sha = ? COLLATE NOCASE AS same_revision,
+                created_at, updated_at, status
+           FROM workflow_runs WHERE id = ?`,
+      )
+      .get(run.headSha, run.id) as Row;
+    if (owner["repo_id"] !== run.repoId) {
+      throw new Error("Workflow run ID belongs to another repository. Retry collection.");
+    }
+    if (owner["workflow_id"] !== run.workflowId) {
+      throw new Error("Workflow run ID belongs to another workflow. Retry collection.");
+    }
+    const attempt = Number(owner["run_attempt"]);
+    if (run.runAttempt >= attempt && compareInstants(run.createdAt, String(owner["created_at"])) !== 0) {
+      throw new Error("Workflow run creation time changed. Retry collection.");
+    }
+    if (!owner["same_revision"]) {
+      throw new Error("Workflow run revision changed. Retry collection.");
+    }
+    if (run.runAttempt < attempt) return;
+    if (run.runAttempt === attempt) {
+      const order = compareInstants(run.updatedAt, String(owner["updated_at"]));
+      if (order < 0) return;
+      if (owner["status"] === "completed" && run.status !== "completed") {
+        // Only a tied observation can supply the missing start of a completed run.
+        if (order === 0 && run.runStartedAt !== null) {
+          this.#db
+            .prepare("UPDATE workflow_runs SET run_started_at = ? WHERE id = ? AND run_started_at IS NULL")
+            .run(run.runStartedAt, run.id);
+        }
+        return;
       }
     }
+    this.#db
+      .prepare(
+        `UPDATE workflow_runs SET name = ?, head_branch = ?, event = ?, status = ?, conclusion = ?,
+           run_started_at = CASE WHEN run_attempt = ? THEN COALESCE(?, run_started_at) ELSE ? END,
+           run_attempt = ?, updated_at = ?, html_url = ?
+         WHERE id = ?`,
+      )
+      .run(
+        run.name,
+        run.headBranch,
+        run.event,
+        run.status,
+        run.conclusion,
+        run.runAttempt,
+        run.runStartedAt,
+        run.runStartedAt,
+        run.runAttempt,
+        run.updatedAt,
+        run.htmlUrl,
+        run.id,
+      );
   }
 
   // --- Collection journal ---------------------------------------------------

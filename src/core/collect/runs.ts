@@ -1,7 +1,7 @@
 import type { GitHubClient } from "../github/client.js";
 import type { ApiRun } from "../github/types.js";
 import type { RepoRow, RunInput, Store } from "../store/store.js";
-import { utcDay } from "./utc-day.js";
+import { compareInstants, instantMillis, utcDay } from "./utc-day.js";
 
 const DAY = 86_400_000;
 
@@ -41,7 +41,7 @@ export async function collectRuns(
     fetched.push(...runs);
     // Re-runs keep their original creation time. Once a week, look past unchanged
     // pages until the newest-first walk crosses the first of the last 30 UTC days.
-    const recent = deep && Date.parse(runs.at(-1)!.createdAt) >= from;
+    const recent = deep && instantMillis(runs.at(-1)!.createdAt) >= from;
     if (++pages >= maxPages || (!recent && runs.every((run) => store.hasRun(run)))) {
       stoppedEarly = true;
       break;
@@ -86,16 +86,16 @@ export function toRow(repoId: number, run: ApiRun): RunInput {
   for (const field of ["created_at", "updated_at"] as const) {
     if (!utcDay(run[field])) throw new Error(`Invalid workflow run field ${field}.`);
   }
-  const created = Date.parse(run.created_at);
-  const updated = Date.parse(run.updated_at);
-  if (updated < created) {
+  if (compareInstants(run.updated_at, run.created_at) < 0) {
     throw new Error("Invalid workflow run field updated_at. Update precedes creation.");
   }
   const started = run.run_started_at;
   if (
     started !== undefined &&
     started !== null &&
-    (!utcDay(started) || Date.parse(started) < created || Date.parse(started) > updated)
+    (!utcDay(started) ||
+      compareInstants(started, run.created_at) < 0 ||
+      compareInstants(started, run.updated_at) > 0)
   ) {
     throw new Error("Invalid workflow run field run_started_at.");
   }

@@ -6,7 +6,7 @@ export interface FakeRun {
   id: number;
   workflow_id?: number;
   name?: string;
-  head_branch?: string;
+  head_branch?: string | null;
   head_sha?: string;
   event?: string;
   status?: string;

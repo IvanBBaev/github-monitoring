@@ -526,6 +526,34 @@ test("overview counts each day's views once across workflows and uses the previo
   }
 });
 
+test("overview keeps push order and elapsed seconds across fractions of a millisecond", () => {
+  const now = new Date("2026-03-16T00:30:00.010Z");
+  const repos = [
+    ["z", "2026-03-16T00:29:00.0108Z"],
+    ["a", "2026-03-16T00:29:00.0100000000Z"],
+    ["b", "2026-03-16T01:29:00.01080+01:00"],
+    ["future", "2026-03-16T00:30:00.0101Z"],
+  ].map(([name, pushedAt], id) => ({
+    ...repo,
+    id,
+    fullName: `me/${name}`,
+    pushedAt: pushedAt!,
+    tracked: true,
+    gone: false,
+  }));
+  const rows = overviewReport([], repos, "all", now, "pushed", "desc").repositories;
+  assert.deepEqual(
+    rows.map((row) => [row.repo, row.pushAgeSeconds]),
+    [
+      ["me/b", 59],
+      ["me/z", 59],
+      ["me/a", 60],
+      ["me/future", null],
+    ],
+  );
+  assert.equal(rows[3]?.pushedAt, null);
+});
+
 test("overview keeps impossible push dates out of ages and last-push sorting", () => {
   const now = new Date("2025-03-01T04:30:00Z");
   const sample = (id: number, fullName: string, pushedAt: string | null) => ({

@@ -1,4 +1,4 @@
-import { utcDay } from "../collect/utc-day.js";
+import { compareInstants, elapsedSeconds, utcDay } from "../collect/utc-day.js";
 import type { RepoRow } from "../store/store.js";
 import type { OverviewRow } from "../store/overview.js";
 import { isFailure } from "./ci.js";
@@ -44,8 +44,7 @@ export function overviewReport(
     const stars = latest?.stars ?? null;
     const baseline = latest?.previousStars ?? null;
     const timestamp = repo.pushedAt ?? "";
-    const pushed = utcDay(timestamp) === undefined ? NaN : Date.parse(timestamp);
-    const age = now.getTime() - pushed;
+    const age = utcDay(timestamp) === undefined ? NaN : elapsedSeconds(timestamp, now);
     const red = group.filter((row) => isFailure(row.lastConclusion)).length;
     let ci: keyof typeof priority = "none";
     if (red) ci = "red";
@@ -55,8 +54,8 @@ export function overviewReport(
       repo: repo.fullName,
       ci,
       redWorkflows: red,
-      pushedAt: Number.isFinite(age) && age >= 0 ? repo.pushedAt : null,
-      pushAgeSeconds: Number.isFinite(age) && age >= 0 ? Math.floor(age / 1000) : null,
+      pushedAt: age >= 0 ? repo.pushedAt : null,
+      pushAgeSeconds: age >= 0 ? age : null,
       snapshotDay: latest?.snapshotDay ?? null,
       issuesAndPullRequests: latest?.openIssues ?? null,
       stars,
@@ -69,7 +68,7 @@ export function overviewReport(
     ci: (row) => priority[row.ci],
     repo: (row) => row.repo,
     red: (row) => row.redWorkflows,
-    pushed: (row) => (row.pushedAt === null ? null : Date.parse(row.pushedAt)),
+    pushed: (row) => row.pushedAt,
     issues: (row) => row.issuesAndPullRequests,
     stars: (row) => row.stars,
     change: (row) => row.starChange,
@@ -86,7 +85,9 @@ export function overviewReport(
     const comparison =
       typeof left === "number" && typeof right === "number"
         ? left - right
-        : String(left).localeCompare(String(right), "en");
+        : sort === "pushed" && a.pushedAt && b.pushedAt
+          ? compareInstants(a.pushedAt, b.pushedAt)
+          : String(left).localeCompare(String(right), "en");
     return (order === "desc" ? -comparison : comparison) || a.repo.localeCompare(b.repo, "en");
   });
   return { range, from: overviewStart(range, now), through: now.toISOString().slice(0, 10), repositories };

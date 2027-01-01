@@ -1,4 +1,5 @@
 import { csvCell, repoNames, selectRepos } from "../report-options.js";
+import { elapsedSeconds } from "../../core/collect/utc-day.js";
 import { ciReport, type Stats } from "../../core/metrics/ci.js";
 import { overviewColumns, overviewReport, overviewStart } from "../../core/metrics/overview.js";
 import { overviewRows } from "../../core/store/overview.js";
@@ -155,7 +156,7 @@ function writeTable(io: Io, report: Report, now: Date) {
   }
   io.out(`Red on default branches: ${report.red.length}`);
   for (const red of report.red) {
-    const age = elapsedTime(Math.floor((now.getTime() - Date.parse(red.since)) / 1000));
+    const age = elapsedTime(elapsedSeconds(red.since, now));
     const label = `${red.repo} / ${red.workflow} since ${red.since} (red for ${age})`;
     io.out(plain(`${label}, latest ${red.latest} ${red.url}`));
   }

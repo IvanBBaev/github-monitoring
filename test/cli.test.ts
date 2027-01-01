@@ -291,6 +291,7 @@ test("the CI table ages each red streak from its first failure, including before
     { id: 5, created_at: "2026-03-15T23:00:00Z", conclusion: "failure" },
     { id: 6, created_at: "2026-03-16T00:28:30Z", workflow_id: 2, name: "Unit", conclusion: "failure" },
     { id: 7, created_at: "2026-03-16T00:29:00Z", status: "queued", conclusion: null },
+    { id: 8, created_at: "2026-03-16T00:29:00.0001Z", workflow_id: 3, name: "Lint", conclusion: "failure" },
   ];
   const collected = await cli(["collect", "--areas=runs", "--repo=me/app"]);
   assert.equal(collected.code, 0, collected.err);
@@ -301,6 +302,7 @@ test("the CI table ages each red streak from its first failure, including before
   assert.equal(table.code, 1, table.err);
   assert.ok(table.out.includes(`me/app / CI since ${first} (red for 15d), latest 2026-03-15T23:00:00Z`));
   assert.ok(table.out.includes("me/app / Unit since 2026-03-16T00:28:30Z (red for 1m)"));
+  assert.ok(table.out.includes("me/app / Lint since 2026-03-16T00:29:00.0001Z (red for 59s)"));
 
   t.mock.timers.tick(30_000);
   const later = await cli([...args, "--no-fail"]);

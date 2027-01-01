@@ -3,6 +3,14 @@ export function instantMillis(value: string) {
   return Date.parse(value.replace(/(\.\d{3})\d+/, "$1"));
 }
 
+/** Whole elapsed seconds from a validated timestamp to a millisecond clock. */
+export function elapsedSeconds(value: string, now: Date) {
+  // A positive fractional tail puts the start just past the millisecond.
+  // Round that start up before flooring the difference, including at zero.
+  const start = instantMillis(value) + (/\.\d{3}\d*[1-9]/.test(value) ? 1 : 0);
+  return Math.floor((now.getTime() - start) / 1000);
+}
+
 /** Calendar day of a GitHub timestamp, including offsets that cross midnight. */
 export function utcDay(value: string | undefined): string | undefined {
   const timestamp = /^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))?$/;
@@ -17,7 +25,7 @@ export function utcDay(value: string | undefined): string | undefined {
   return /^\d{4}-/.test(utc) ? utc.slice(0, 10) : undefined;
 }
 
-/** Order validated workflow timestamps without losing digits below one millisecond. */
+/** Order validated timestamps without losing digits below one millisecond. */
 export function compareInstants(a: string, b: string): number {
   const delta = instantMillis(a) - instantMillis(b);
   if (delta !== 0) return Math.sign(delta);

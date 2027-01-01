@@ -12,6 +12,7 @@ export async function collectWorkflows(
   let total: number | undefined;
   for await (const page of client.pages<ApiWorkflow>(`/repos/${repo.fullName}/actions/workflows`, {
     itemsKey: "workflows",
+    probeIncompleteEnd: true,
     onTotalCount: (value) => {
       if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
         throw new Error("Invalid workflow count in the response.");

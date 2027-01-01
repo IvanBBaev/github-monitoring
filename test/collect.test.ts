@@ -499,6 +499,29 @@ test("a blocked second workflow page leaves the previous complete list until a r
   assert.deepEqual(rows, [{ n: 101, last: 101 }]);
 });
 
+test("a cached workflow page without Link can recover the complete list on retry", async () => {
+  const selected = { areas: ["workflows"], repos: ["me/app"] };
+  const key = github.url + "/repos/me/app/actions/workflows?per_page=100";
+  for (const size of [100, 101]) {
+    github.repos[0]!.workflows = Array.from({ length: size }, (_, i) => workflow(i + 1));
+    assert.deepEqual((await run(selected)).errors, []);
+    // Simulate a previous response cached without its next link. The server
+    // returns 304 without Link as long as the contents of page one match.
+    const cached = store.getCached(key);
+    assert.ok(cached);
+    store.putCached(key, { etag: cached.etag, body: cached.body });
+    store.putWorkflows(1, [workflow(900)]);
+    github.log = [];
+    const result = await run(selected);
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.notModified, result.requests);
+    assert.equal(github.requestsTo("/actions/workflows"), size === 100 ? 1 : 2);
+    assert.deepEqual(store.query("SELECT COUNT(*) AS n, MAX(id) AS last FROM workflows"), [
+      { n: size, last: size },
+    ]);
+  }
+});
+
 test("a workflow permission failure leaves other areas and read-only repositories available", async () => {
   github.failures.set("/repos/me/app/actions/workflows", { status: 404, body: "{}" });
   github.repos[1]!.workflows = [workflow(9)];

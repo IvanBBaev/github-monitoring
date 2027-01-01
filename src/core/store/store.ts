@@ -434,9 +434,10 @@ export class Store implements HttpCache {
     const stored = this.#db
       .prepare(
         `SELECT status, conclusion, updated_at, run_attempt FROM workflow_runs
-         WHERE id = ? AND repo_id = ? AND workflow_id = ?`,
+         WHERE id = ? AND repo_id = ? AND workflow_id = ?
+           AND (created_at = ? OR julianday(created_at) = julianday(?))`,
       )
-      .get(run.id, run.repoId, run.workflowId) as Row | undefined;
+      .get(run.id, run.repoId, run.workflowId, run.createdAt, run.createdAt) as Row | undefined;
     return (
       stored !== undefined &&
       stored["status"] === run.status &&
@@ -447,7 +448,8 @@ export class Store implements HttpCache {
   }
 
   putRun(run: RunInput): void {
-    // A backfill or an overlapping page can arrive after a newer observation of the same run.
+    // A retry can start later, but creation orders revisions in both CI reports.
+    // Keep the original timestamp even if a later response uses another UTC offset.
     const write = this.#db
       .prepare(
         `INSERT INTO workflow_runs
@@ -458,13 +460,15 @@ export class Store implements HttpCache {
            name = excluded.name,
            head_branch = excluded.head_branch, head_sha = excluded.head_sha, event = excluded.event,
            status = excluded.status, conclusion = excluded.conclusion, run_attempt = excluded.run_attempt,
-           created_at = excluded.created_at, run_started_at = excluded.run_started_at,
+           run_started_at = excluded.run_started_at,
            updated_at = excluded.updated_at, html_url = excluded.html_url
-         WHERE repo_id = excluded.repo_id AND workflow_id = excluded.workflow_id AND (
-           excluded.run_attempt > run_attempt
-           OR (excluded.run_attempt = run_attempt
-               AND COALESCE(julianday(excluded.updated_at), -1) >= COALESCE(julianday(updated_at), -1)
-               AND (status IS NOT 'completed' OR excluded.status IS 'completed')))`,
+         WHERE repo_id = excluded.repo_id AND workflow_id = excluded.workflow_id
+           AND (created_at = excluded.created_at OR julianday(created_at) = julianday(excluded.created_at))
+           AND (
+             excluded.run_attempt > run_attempt
+             OR (excluded.run_attempt = run_attempt
+                 AND COALESCE(julianday(excluded.updated_at), -1) >= COALESCE(julianday(updated_at), -1)
+                 AND (status IS NOT 'completed' OR excluded.status IS 'completed')))`,
       )
       .run(
         run.id,
@@ -485,13 +489,20 @@ export class Store implements HttpCache {
     // Ignore stale attempts, but a run cannot move between repositories or workflows on retry.
     if (write.changes === 0) {
       const owner = this.#db
-        .prepare("SELECT repo_id, workflow_id FROM workflow_runs WHERE id = ?")
-        .get(run.id) as Row | undefined;
+        .prepare(
+          `SELECT repo_id, workflow_id, run_attempt,
+                  (created_at = ? OR julianday(created_at) = julianday(?)) AS same_creation
+             FROM workflow_runs WHERE id = ?`,
+        )
+        .get(run.createdAt, run.createdAt, run.id) as Row | undefined;
       if (owner && owner["repo_id"] !== run.repoId) {
         throw new Error("Workflow run ID belongs to another repository. Retry collection.");
       }
       if (owner && owner["workflow_id"] !== run.workflowId) {
         throw new Error("Workflow run ID belongs to another workflow. Retry collection.");
+      }
+      if (owner && run.runAttempt >= Number(owner["run_attempt"]) && !owner["same_creation"]) {
+        throw new Error("Workflow run creation time changed. Retry collection.");
       }
     }
   }

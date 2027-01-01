@@ -56,6 +56,53 @@ test("a run cannot move to another workflow during refresh or backfill", async (
   assert.equal(report().red.length, 0);
 });
 
+test("a retry cannot move an old revision ahead of a newer failure", async (t) => {
+  const { store, runs, refresh } = await setup(t);
+  const created = runs[0]!.created_at;
+  const newer = "2026-12-22T08:00:00Z";
+  runs[0]!.updated_at = "2026-12-20T08:04:00Z";
+  runs.push({ id: 9, created_at: newer, conclusion: "failure" });
+  assert.deepEqual((await refresh("2026-12-23")).errors, []);
+  const before = store.completedRuns([1]);
+  const now = new Date("2026-12-30T08:00:00Z");
+  const report = () => ciReport(store.completedRuns([1]), store.listRepos(), "14d", "workflow", now);
+
+  // The other fields still match. The unchanged-page shortcut must not hide this shift.
+  runs[0]!.created_at = "2026-12-20T08:00:00.001Z";
+  assert.match((await refresh("2026-12-24")).errors[0]!.message, /creation time changed/);
+  assert.deepEqual(store.completedRuns([1]), before);
+
+  // The first row in the response is valid. The conflicting retry must roll it back too.
+  runs.push({ id: 10, created_at: "2026-12-30T06:00:00Z", workflow_id: 2 });
+  runs[0] = {
+    ...runs[0]!,
+    run_attempt: 2,
+    conclusion: "success",
+    created_at: "2026-12-29T08:00:00Z",
+    updated_at: "2026-12-29T08:04:00Z",
+  };
+  for (const backfill of [false, true]) {
+    const result = await refresh("2026-12-30", backfill);
+    assert.match(result.errors[0]!.message, /creation time changed/);
+    assert.deepEqual(store.completedRuns([1]), before);
+    assert.equal(store.getMeta("runs.deep.1"), "2026-12-23");
+    assert.equal(store.getMeta("backfill.runs.1"), undefined);
+    assert.equal(report().red[0]?.latest, newer);
+    assert.equal(overviewRows(store, [1], null, now)[0]?.lastConclusion, "failure");
+  }
+
+  // A different local date can still denote the original instant.
+  runs[0].created_at = "2026-12-19T23:00:00-09:00";
+  assert.deepEqual((await refresh("2026-12-30", true)).errors, []);
+  const retry = store.completedRuns([1]).find((run) => run.id === 8)!;
+  assert.equal(retry.createdAt, created);
+  assert.equal(retry.runAttempt, 2);
+  assert.equal(retry.conclusion, "success");
+  assert.ok(store.hasRun({ ...retry, createdAt: runs[0].created_at }));
+  assert.equal(store.getMeta("backfill.runs.1"), "2026-12");
+  assert.equal(report().red[0]?.latest, newer);
+});
+
 test("malformed retry states cannot clear a known failure in CI or overview", async (t) => {
   const { store, runs, refresh } = await setup(t);
   assert.deepEqual((await refresh("2026-12-23")).errors, []);

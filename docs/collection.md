@@ -118,7 +118,8 @@ where `owner` is a random id of the process.
 ### Workflow runs (M1)
 
 - Page through `/repos/{o}/{r}/actions/runs`, newest first.
-- For each run ask `store.hasRun`, which is true when the stored row already has the same `status`, `conclusion`, `updated_at` and `run_attempt`.
+- For each run ask `store.hasRun`. The repository, workflow, creation instant, `status`,
+  `conclusion`, `updated_at` and `run_attempt` must match the stored row.
 - **Stop when a whole page changed nothing**, or after `maxRunPages` pages.
 - Require a stable nonnegative integer `total_count` across pages. At the end of the
   list, the distinct run IDs must match that count. Only the two deliberate stops
@@ -132,6 +133,9 @@ where `owner` is a random id of the process.
   (below) repairs that.
 - Both collection and backfill keep the highest attempt seen for a run. Within that attempt
   an older update is ignored and a completed run cannot move back to an active state.
+- A retry starts at a new time but retains the original `created_at`. An equivalent UTC
+  offset is accepted. A changed creation instant on the same or a higher attempt rolls
+  back the refresh or backfill month, keeping its checkpoint and CI ordering intact.
 - A run status, conclusion or head branch must be null or a nonempty string without ASCII
   spaces or control characters. Keep unfamiliar values. A malformed field leaves stored runs and the
   weekly or monthly checkpoint intact.

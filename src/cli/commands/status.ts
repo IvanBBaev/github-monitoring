@@ -77,5 +77,6 @@ function outcome(last: CollectionRow): string {
   if (!last.finishedAt) return "did not finish";
   const requests = `${last.requests ?? 0} requests`;
   if (last.rateLimited) return `stopped by the rate limit, ${requests}`;
+  if (last.budgetReached) return `request budget reached, ${requests}`;
   return last.errors.length > 0 ? `${last.errors.length} problem(s), ${requests}` : `ok, ${requests}`;
 }

@@ -427,6 +427,41 @@ test("backfill budgets count account and repository pages before history", async
   assert.deepEqual(github.log, ["GET /user"]);
 });
 
+test("status remembers a backfill budget stop only for the journal row that paused", async () => {
+  const result = await cli(["backfill", "runs", "--budget", "2"]);
+  assert.equal(result.code, 0, result.err);
+  const text = await cli(["status"]);
+  assert.match(text.out, /Last collection: .*request budget reached, 2 requests/);
+  const status = await cli(["status", "--json"]);
+  const { lastCollection } = JSON.parse(status.out) as {
+    lastCollection: { startedAt: string; budgetReached: boolean; rateLimited: boolean; errors: unknown[] };
+  };
+  assert.equal(lastCollection.budgetReached, true);
+  assert.equal(lastCollection.rateLimited, false);
+  assert.deepEqual(lastCollection.errors, []);
+
+  // A later process can start at the same timestamp and exit before it finishes.
+  const store = new Store(db);
+  try {
+    store.startCollection(lastCollection.startedAt, "extension", ["repos"]);
+  } finally {
+    store.close();
+  }
+  const next = await cli(["status", "--json"]);
+  const pending = (JSON.parse(next.out) as { lastCollection: Record<string, unknown> }).lastCollection;
+  assert.equal(pending["finishedAt"], null);
+  assert.equal(pending["budgetReached"], undefined);
+  assert.match((await cli(["status"])).out, /Last collection: .*did not finish/);
+});
+
+test("a request budget pause preserves earlier repository problems in status", async () => {
+  const result = await cli(["backfill", "runs", "--repo", "me/app", "--repo", "me/missing", "--budget", "2"]);
+  assert.equal(result.code, 1, result.err);
+  const text = await cli(["status"]);
+  assert.match(text.out, /Last collection: .*request budget reached, 2 requests/);
+  assert.match(text.out, /me\/missing.*not found, or not tracked/);
+});
+
 test("budget interruption restarts the entire month, counting cached responses too", async () => {
   const month = new Date().toISOString().slice(0, 7);
   const repo = github.repos[0]!;
@@ -440,6 +475,7 @@ test("budget interruption restarts the entire month, counting cached responses t
     assert.equal((JSON.parse(result.out) as { budgetReached: boolean }).budgetReached, true);
     assert.equal(github.log.length, 3);
     const store = new Store(db);
+    assert.equal(store.lastCollection()?.budgetReached, true);
     assert.equal(store.getMeta("backfill.runs.1"), undefined);
     assert.equal(store.counts().runs, 0);
     store.close();
@@ -449,8 +485,11 @@ test("budget interruption restarts the entire month, counting cached responses t
   assert.equal((JSON.parse(result.out) as { budgetReached: boolean }).budgetReached, false);
   const store = new Store(db);
   assert.equal(store.getMeta("backfill.runs.1"), month);
+  assert.equal(store.lastCollection()?.budgetReached, undefined);
+  assert.equal(store.getMeta("request_budget_stop"), undefined);
   assert.equal(store.counts().runs, 101);
   store.close();
+  assert.match((await cli(["status"])).out, /Last collection: .*ok, 4 requests/);
 });
 
 test("backfill never spends the client's reserve to meet a larger budget", async () => {

@@ -37,7 +37,8 @@ CREATE TABLE meta (
 Keys: `account_id`, `account_login`, `account_host` (decision D9; the id decides, so a renamed
 login is still the same account), `track_new` (`"0"` or `"1"`, default
 tracked), `rate_limit` (JSON of the last seen limit), `rate_limit_stale` (`"1"` from the start
-of a new collection until its owner saves a fresh rate observation), `lock` (see
+of a new collection until its owner saves a fresh rate observation), `request_budget_stop`
+(the journal ID of the last finished collection if it stopped at its request budget), `lock` (see
 [collection.md](collection.md)).
 
 ```sql

@@ -84,6 +84,7 @@ export interface CollectionRow {
   requests: number | null;
   notModified: number | null;
   rateLimited: boolean;
+  budgetReached?: boolean;
   errors: CollectionError[];
 }
 
@@ -519,7 +520,13 @@ export class Store implements HttpCache {
   finishCollection(
     id: number,
     finishedAt: string,
-    result: { requests: number; notModified: number; rateLimited: boolean; errors: CollectionError[] },
+    result: {
+      requests: number;
+      notModified: number;
+      rateLimited: boolean;
+      budgetReached?: boolean;
+      errors: CollectionError[];
+    },
   ): void {
     this.#db
       .prepare(
@@ -533,11 +540,21 @@ export class Store implements HttpCache {
         JSON.stringify(result.errors),
         id,
       );
+    // The collector finishes the row and this marker in one transaction. A request
+    // budget stop is a normal pause, distinct from a GitHub rate limit or a failure.
+    if (result.budgetReached) this.setMeta("request_budget_stop", String(id));
+    else this.deleteMeta("request_budget_stop");
   }
 
   lastCollection(): CollectionRow | undefined {
-    const row = this.#db.prepare("SELECT * FROM collections ORDER BY id DESC LIMIT 1").get() as
-      Row | undefined;
+    const row = this.#db
+      .prepare(
+        `SELECT c.*, EXISTS (
+           SELECT 1 FROM meta WHERE key = 'request_budget_stop' AND value = CAST(c.id AS TEXT)
+         ) AS budget_reached
+         FROM collections AS c ORDER BY c.id DESC LIMIT 1`,
+      )
+      .get() as Row | undefined;
     if (!row) return undefined;
     return {
       source: row["source"] as string,
@@ -547,6 +564,7 @@ export class Store implements HttpCache {
       requests: row["requests"] as number | null,
       notModified: row["not_modified"] as number | null,
       rateLimited: row["rate_limited"] === 1,
+      ...(row["budget_reached"] === 1 ? { budgetReached: true } : {}),
       errors: JSON.parse((row["errors"] as string | null) ?? "[]") as CollectionError[],
     };
   }

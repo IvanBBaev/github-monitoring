@@ -211,3 +211,6 @@ area without a rate-limit stop).
 Every collection leaves a `collections` row. `status` (CLI) and the panel footer (extension)
 show: when the last collection ran, whether it finished, how many requests it used, the
 remaining rate limit, and every recorded problem with the repository and area it belongs to.
+When the request budget pauses a backfill, `status` reports the pause and `status --json`
+includes `lastCollection.budgetReached: true`. The pause belongs to that collection alone.
+It does not count as a rate limit or add a repository failure.

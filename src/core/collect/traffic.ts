@@ -14,6 +14,9 @@ function validateCounts(source: string, rows: readonly Pick<TrafficCount, "count
         throw new Error(`Invalid traffic ${field} in ${source}.`);
       }
     }
+    if (row.uniques > row.count) {
+      throw new Error(`Invalid traffic uniques in ${source}.`);
+    }
   }
 }
 

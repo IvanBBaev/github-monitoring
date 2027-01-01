@@ -350,6 +350,10 @@ test("malformed traffic counts preserve the snapshot and its day until a valid r
     ["clones", "uniques", -1],
     ["referrers", "count", 1.5],
     ["paths", "uniques", Number.MAX_SAFE_INTEGER + 1],
+    ["views", "uniques", repo.views![0]!.count + 1],
+    ["clones", "uniques", repo.clones![0]!.count + 1],
+    ["referrers", "uniques", repo.referrers![0]!.count + 1],
+    ["paths", "uniques", repo.paths![0]!.count + 1],
   ] as const) {
     const row = repo[source]![0]!;
     const original = row[field];
@@ -362,7 +366,13 @@ test("malformed traffic counts preserve the snapshot and its day until a valid r
     row[field] = original;
   }
 
-  Object.assign(repo.views![0]!, { count: 0, uniques: 0 });
+  Object.assign(repo.views![0]!, { count: 0, uniques: 1 });
+  const inconsistent = await run(options);
+  assert.equal(inconsistent.errors[0]?.message, "Invalid traffic uniques in views.");
+  assert.deepEqual(saved(), before);
+
+  repo.views![0]!.uniques = 0;
+  repo.clones![0]!.uniques = repo.clones![0]!.count;
   assert.deepEqual((await run(options)).errors, []);
   const after = saved();
   assert.equal(after.daily.find((row) => row.day === "2026-12-28")?.views, 0);

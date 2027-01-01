@@ -153,6 +153,8 @@ in status and to dated workflow and repository exports. Raw exports retain all r
 Invalid start or update dates exclude a run from duration statistics only.
 Duration percentiles require ten intervals that start at or after run creation and
 end at or before the report time. A later retry stays in the run's creation bucket.
+Percentiles use linear interpolation between adjacent durations. Totals and
+buckets round to the nearest millisecond, with exact halves rounded up.
 
 On UTF-8 terminals, CI duration trends show P25, median, P75 and P95 for each
 group with at least one qualifying bucket. The four lines share a scale from

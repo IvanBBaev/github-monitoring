@@ -28,14 +28,16 @@ function durations(rows: Point[], cutoff: number) {
   }
   if (ms.length < 10) return null;
   ms.sort((a, b) => a - b);
-  // Linear interpolation between neighboring ranks, including both endpoints.
-  const quantile = (p: number) => {
-    const index = (ms.length - 1) * p;
-    const left = ms[Math.floor(index)]!;
-    const right = ms[Math.ceil(index)]!;
-    return Math.round(left + (right - left) * (index - Math.floor(index)));
+  // Keep the rank in hundredths. At P95, 9 * 0.95 lands just below 8.55
+  // and can round an exact half millisecond down.
+  const quantile = (percent: number) => {
+    const rank = (ms.length - 1) * percent;
+    const left = ms[Math.floor(rank / 100)]!;
+    const right = ms[Math.ceil(rank / 100)]!;
+    const offset = BigInt(right - left) * BigInt(rank % 100);
+    return left + Number((offset + 50n) / 100n);
   };
-  return { p25: quantile(0.25), median: quantile(0.5), p75: quantile(0.75), p95: quantile(0.95) };
+  return { p25: quantile(25), median: quantile(50), p75: quantile(75), p95: quantile(95) };
 }
 
 function summarize(rows: Point[], cutoff: number) {

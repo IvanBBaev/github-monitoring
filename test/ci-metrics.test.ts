@@ -177,6 +177,18 @@ test("percentiles need ten valid durations and ignore missing or negative interv
   assert.deepEqual(summary(rows).durationMs, { p25: 3250, median: 5500, p75: 7750, p95: 9550 });
 });
 
+test("duration percentiles round exact half milliseconds up in totals and daily buckets", () => {
+  const start = Date.parse("2026-12-29T10:00:00Z");
+  const rows = Array.from({ length: 10 }, (_, i) =>
+    run(i, { updatedAt: new Date(start + i * 10).toISOString() }),
+  );
+  const group = ciReport(rows.reverse(), [repo], "14d", "workflow", now).groups[0]!;
+  // Interpolation gives 22.5, 45, 67.5 and 85.5 ms.
+  const expected = { p25: 23, median: 45, p75: 68, p95: 86 };
+  assert.deepEqual(group.totals.durationMs, expected);
+  assert.deepEqual(group.buckets.at(-2)?.stats?.durationMs, expected);
+});
+
 test("impossible interval dates leave the completed count intact but cannot unlock percentiles", () => {
   const rows = Array.from({ length: 9 }, (_, i) => run(i));
   rows.push(

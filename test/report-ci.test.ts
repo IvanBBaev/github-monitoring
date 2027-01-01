@@ -262,6 +262,29 @@ test("duration trends share one scale per group and separate zeros from short sa
   assert.doesNotMatch(ascii.join("\n"), /Duration trend|█|·/);
 });
 
+test("the CI table, JSON and CSV agree on P95 at a half millisecond", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-03-16T12:00:00Z") });
+  const rows = Array.from({ length: 10 }, (_, i) => {
+    const item = run(i + 1, 1);
+    const duration = i === 9 ? 2010 : 1000;
+    return { ...item, updatedAt: new Date(Date.parse(item.createdAt) + duration).toISOString() };
+  });
+  seed(...rows);
+  const args = ["report", "ci", "--range=14d"];
+  const table = await cli(...args);
+  assert.equal(table.code, 0, table.err);
+  assert.match(table.out, /\t1000\t1000\t1000\t1556\t/);
+  assert.match(table.out, /\t1556\tP95\t/);
+  const json = await cli(...args, "--json");
+  assert.equal(json.code, 0, json.err);
+  const report = JSON.parse(json.out) as ReturnType<typeof ciReport>;
+  assert.equal(report.groups[0]?.totals.durationMs?.p95, 1556);
+  const csv = await cli(...args, "--csv");
+  assert.equal(csv.code, 0, csv.err);
+  assert.match(csv.out, /^total,.*,1000,1000,1000,1556,/m);
+  assert.match(csv.out, /^bucket,.*,2026-03-15,.*,1000,1000,1000,1556,/m);
+});
+
 test("a report-wide duration sample does not fill sparse daily buckets", async () => {
   seed(...Array.from({ length: 10 }, (_, i) => run(i + 1, i + 1)));
   const table = await cli("report", "ci", "--range=14d");

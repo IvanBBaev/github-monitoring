@@ -39,6 +39,36 @@ test("pages follows the Link header to the end of the list", async () => {
   assert.equal(github.log.length, 3);
 });
 
+test("repository pages follow relative next relations without reading links inside titles", async () => {
+  const first = github.url + "/user/repos?per_page=100";
+  const second = github.url + "/user/repos?affiliation=owner,collaborator&page=2";
+  const cache = memoryCache();
+  const link = [
+    '</wrong>; title="first, </fake>; rel=next"; rel="first"; rel="next"',
+    '<?affiliation=owner,collaborator&page=2>; title="A \\"quote\\""; REL = "next last"',
+  ].join(", ");
+  const sent: string[] = [];
+  const api = client({
+    cache,
+    requestBudget: 4,
+    fetch: (url: string) => {
+      sent.push(url);
+      if (url !== first) return Promise.resolve(new Response("[2]"));
+      if (sent.length === 1) return Promise.resolve(new Response("[1]", { headers: { link, etag: '"a"' } }));
+      const headers = { link: "</user/repos?page=3>; rel=next" };
+      return Promise.resolve(new Response(null, { status: 304, headers }));
+    },
+  });
+  for (let pass = 0; pass < 2; pass++) {
+    const ids: number[] = [];
+    for await (const page of api.pages<number>("/user/repos")) ids.push(...page);
+    assert.deepEqual(ids, [1, 2]);
+  }
+  const third = github.url + "/user/repos?page=3";
+  assert.deepEqual(sent, [first, second, first, third]);
+  assert.equal(cache.getCached(first)?.next, third);
+});
+
 test("pages unwraps a list that sits under a key", async () => {
   github.repos = [{ id: 1, full_name: "me/a", runs: [{ id: 7, created_at: "2026-12-01T10:00:00Z" }] }];
   const pages = [];

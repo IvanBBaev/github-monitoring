@@ -240,7 +240,7 @@ export class GitHubClient {
     if (response.status === 304 && cached) {
       this.notModified++;
       const link = response.headers.get("link");
-      const next = link === null ? cached.next : nextLink(link);
+      const next = link === null ? cached.next : nextLink(link, url);
       if (next !== cached.next) this.#cache?.putCached(url, { ...cached, next });
       return {
         status: 304,
@@ -268,7 +268,7 @@ export class GitHubClient {
       throw new GitHubError(response.status, method, url, messageOf(text), sso);
     }
 
-    const next = nextLink(response.headers.get("link"));
+    const next = nextLink(response.headers.get("link"), url);
     const etag = response.headers.get("etag");
     if (method === "GET" && response.status === 200 && etag !== null) {
       this.#cache?.putCached(url, { etag, body: text, next });
@@ -326,10 +326,22 @@ function afterFullPage(url: string, count: number): string | undefined {
   return next.toString();
 }
 
-function nextLink(header: string | null): string | undefined {
+function nextLink(header: string | null, base: string): string | undefined {
   if (header === null) return undefined;
-  // A comma inside <...> belongs to the URL, e.g. a list of affiliations.
-  return /(?:^|,)\s*<([^<>]+)>\s*;\s*rel="next"/.exec(header)?.[1];
+  // A URL or quoted title can itself contain commas and apparent relation parameters.
+  const parts = /<([^<>]+)>|,|;\s*rel\s*=\s*("(?:[^"\\]|\\.)*"|[^",;\s]+)|"(?:[^"\\]|\\.)*"/gi;
+  let target: string | undefined;
+  for (const [part, href, rel] of header.matchAll(parts)) {
+    if (part === ",") target = undefined;
+    else if (href !== undefined) target = href;
+    else if (target !== undefined && rel !== undefined) {
+      const names = rel.startsWith('"') ? rel.slice(1, -1).replace(/\\(.)/g, "$1") : rel;
+      if (names.toLowerCase().split(/\s+/).includes("next")) return new URL(target, base).href;
+      // Only the first rel parameter on each link applies.
+      target = undefined;
+    }
+  }
+  return undefined;
 }
 
 function messageOf(text: string): string {

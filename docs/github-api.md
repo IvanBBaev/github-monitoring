@@ -37,7 +37,7 @@ Required behaviour:
 | Time | A request is given up after 30 s; an optional `signal` aborts requests in flight |
 | Headers | `Authorization: Bearer <token>`, `Accept: application/vnd.github+json` unless overridden, `X-GitHub-Api-Version: 2022-11-28`, `User-Agent: github-monitoring/<version>` |
 | URL | `baseUrl` + `path` by string concatenation (so a GitHub Enterprise root such as `/api/v3` survives); an absolute URL is used as given; `undefined` query values are dropped |
-| Pagination | `pages` requests `per_page=100` and follows the `Link` header's `rel="next"` URL. It is a generator so a caller can stop early and not pay for later pages |
+| Pagination | `pages` requests `per_page=100` and follows the `Link` header's `rel="next"` URL. Relative links resolve against the current page. Relation lists and quoted titles are supported. The caller can stop early |
 | Wrapped lists | `itemsKey` unwraps lists such as `{ workflow_runs: [...] }`. A response that is not a list is an error |
 | Conditional requests | For a GET with a cache entry send `If-None-Match`. On `304` use the cached body and follow the response's `Link` header when present, otherwise the cached next-page URL. On `200` with an `ETag` store body, ETag and next-page URL. A `304` does not count against the rate limit |
 | Repository listing | A `304` without `Link` on a full final page of `/user/repos` cannot confirm the end of the list. Request the next page under the same cache, rate limit and request budget before accepting the listing |

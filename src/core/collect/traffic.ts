@@ -5,6 +5,8 @@ import { utcDay } from "./utc-day.js";
 
 /** GitHub keeps traffic this many days, today included. */
 const WINDOW_DAYS = 14;
+/** Each repository has two independent top-ten lists. */
+const RANKING_SIZE = 10;
 
 /** SQLite can coerce malformed counts or turn a missing daily value into a gap to fill. */
 function validateCounts(source: string, rows: readonly Pick<TrafficCount, "count" | "uniques">[]): void {
@@ -24,6 +26,9 @@ function validateCounts(source: string, rows: readonly Pick<TrafficCount, "count
 function validateRankings(referrers: ApiReferrer[], paths: ApiPath[]): void {
   if (!Array.isArray(referrers) || !Array.isArray(paths)) {
     throw new Error("Invalid traffic rankings. Expected lists of referrers and paths.");
+  }
+  if (referrers.length > RANKING_SIZE || paths.length > RANKING_SIZE) {
+    throw new Error(`Invalid traffic rankings. Expected at most ${RANKING_SIZE} entries per list.`);
   }
   for (const row of referrers) {
     if (typeof row?.referrer !== "string" || !row.referrer.trim()) {

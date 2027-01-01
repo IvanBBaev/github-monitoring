@@ -110,7 +110,9 @@ where `owner` is a random id of the process.
 - Validate both `count` and `uniques` as nonnegative safe integers in all four series before
   writing the snapshot. A unique count cannot exceed the corresponding total. Invalid
   counts preserve the previous snapshot and its collection day. A measured zero is valid.
-- Referrers and paths: replace today's snapshot.
+- Referrers and paths replace today's snapshot. Each list may hold up to ten entries per
+  repository. If either is longer, keep the entire previous traffic snapshot and its
+  collection day.
 - Days of the window missing from the response: see V3 in [github-api.md](github-api.md).
 - This is the collector that must run at least once every 14 days per repository, or days
   are lost for good. Recommended schedule: daily.

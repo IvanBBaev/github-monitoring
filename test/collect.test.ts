@@ -388,10 +388,14 @@ test("malformed rankings cannot clear the latest traffic snapshot or advance its
   const original = { referrers: repo.referrers, paths: repo.paths };
   const next = { ...options, now: () => new Date("2026-12-31T08:00:00Z") };
   const counts = { count: 6, uniques: 1 };
+  const referrers = Array.from({ length: 11 }, (_, i) => ({ ...counts, referrer: `source-${i}` }));
+  const paths = Array.from({ length: 11 }, (_, i) => ({ ...counts, path: `/page-${i}`, title: "Page" }));
   repo.views![0]!.count = 27;
   for (const invalid of [
     { referrers: "" },
     { paths: "" },
+    { referrers },
+    { paths },
     { referrers: [{ ...counts, referrer: 12 }] },
     { referrers: [{ ...counts, referrer: " " }] },
     { paths: [{ ...counts, path: 12, title: "Page" }] },
@@ -408,12 +412,27 @@ test("malformed rankings cannot clear the latest traffic snapshot or advance its
     }
   }
 
+  const full = { referrers: referrers.slice(0, 10), paths: paths.slice(0, 10) };
+  Object.assign(repo, full);
+  Object.assign(github.repos[1]!, full, { push: true });
+  assert.deepEqual((await run(next)).errors, []);
+  for (const id of [1, 2]) {
+    const rows = store.trafficRows([id], "2026-12-31", "2026-12-31");
+    assert.equal(rows.referrers.length, 10);
+    assert.equal(rows.paths.length, 10);
+    assert.deepEqual(rows.collections, [{ repoId: id, day: "2026-12-31" }]);
+  }
+
   repo.referrers = [];
   repo.paths = [{ ...counts, path: "/app", title: "" }];
   assert.deepEqual((await run(next)).errors, []);
   const after = saved();
   assert.equal(after.daily.find((row) => row.day === "2026-12-28")?.views, 27);
   assert.deepEqual(after.collections, [{ repoId: 1, day: "2026-12-31" }]);
+  assert.equal(
+    after.referrers.some((row) => row.day === "2026-12-31"),
+    false,
+  );
   assert.equal(after.paths.find((row) => row.day === "2026-12-31")?.title, "");
 });
 

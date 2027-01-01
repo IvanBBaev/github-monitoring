@@ -24,6 +24,11 @@ export async function collectRepos(
       for (const field of ["private", "fork", "archived"] as const) {
         if (typeof repo[field] !== "boolean") throw new Error(`Invalid repository flag ${field}.`);
       }
+      // Both CI and overview compare the branch verbatim. Keep the last usable name on a bad page.
+      const branch = repo.default_branch;
+      if (typeof branch !== "string" || !branch || [...branch].some((ch) => ch <= " " || ch === "\x7f")) {
+        throw new Error("Invalid repository default_branch.");
+      }
       // When entries move between pages, an overlap can hide a repository that is still present.
       const name = repo.full_name.toLowerCase();
       if (ids.has(repo.id) || names.has(name)) {

@@ -3,6 +3,8 @@ import { test } from "node:test";
 import { collectRepos } from "../src/core/collect/repos.js";
 import { GitHubClient } from "../src/core/github/client.js";
 import type { ApiRepo } from "../src/core/github/types.js";
+import { ciReport } from "../src/core/metrics/ci.js";
+import { overviewRows } from "../src/core/store/overview.js";
 import { Store } from "../src/core/store/store.js";
 
 const app: ApiRepo = {
@@ -92,4 +94,41 @@ test("a missing or mistyped flag cannot reclassify a repository, even when untra
   assert.equal(restored?.archived, false);
   assert.equal(restored?.tracked, false);
   assert.equal(dates.get(other.id), other.created_at);
+});
+
+test("a broken default branch cannot hide a failure in stored CI and overview reports", async (t) => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const other = { ...app, id: 2, full_name: "me/other" };
+  await refresh(store, [app, other]);
+  const now = new Date("2026-12-30T12:00:00Z");
+  store.putRun({
+    id: 8,
+    repoId: app.id,
+    workflowId: 10,
+    name: "Build",
+    headBranch: "main",
+    headSha: "abc",
+    event: "push",
+    status: "completed",
+    conclusion: "failure",
+    runAttempt: 1,
+    createdAt: "2026-12-29T12:00:00Z",
+    runStartedAt: null,
+    updatedAt: "2026-12-29T12:05:00Z",
+    htmlUrl: "https://example.invalid/runs/8",
+  });
+  const report = () => ciReport(store.completedRuns([app.id]), store.listRepos(), "14d", "branch", now);
+  const before = store.listRepos();
+  for (const default_branch of ["", " ", "main ", "mai\tn", "main\x7f", null, 1, undefined]) {
+    await assert.rejects(refresh(store, [{ ...app, default_branch }]), /Invalid repository default_branch/);
+    assert.deepEqual(store.listRepos(), before);
+    assert.equal(report().red.length, 1);
+    assert.equal(report().groups[0]?.label, "default");
+    assert.equal(overviewRows(store, [app.id], null, now)[0]?.lastConclusion, "failure");
+  }
+  await refresh(store, [{ ...app, default_branch: "release/next" }, other]);
+  assert.equal(report().red.length, 0);
+  assert.equal(report().groups[0]?.label, "other");
+  assert.equal(overviewRows(store, [app.id], null, now)[0]?.lastConclusion, null);
 });

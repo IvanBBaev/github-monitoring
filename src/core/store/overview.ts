@@ -1,4 +1,4 @@
-import { runDaySql, type Store } from "./store.js";
+import { runDaySql, runInstantSql, type Store } from "./store.js";
 
 export interface OverviewRow {
   repoId: number;
@@ -19,20 +19,10 @@ export function overviewRows(store: Store, ids: number[], from: string | null, n
   return store.query(
     `WITH selected AS (
        SELECT id, default_branch FROM repos WHERE id IN (SELECT value FROM json_each(?))
-     ), candidates AS (
-       SELECT r.id, r.repo_id, workflow_id, status, conclusion, created_at,
-         CASE WHEN substr(created_at, -1) = 'Z' THEN 1 ELSE 6 END AS zone_length
+     ), instants AS (
+       SELECT r.id, r.repo_id, workflow_id, status, conclusion, ${runInstantSql} AS instant
        FROM workflow_runs AS r JOIN selected AS s ON r.repo_id = s.id
        WHERE r.head_branch = s.default_branch AND ${runDaySql} IS NOT NULL
-     ), instants AS (
-       -- SQLite rounds fractional seconds to milliseconds. Convert whole seconds
-       -- to UTC and append the digits without trailing zeros, as in compareInstants.
-       SELECT id, repo_id, workflow_id, status, conclusion,
-         CASE WHEN substr(created_at, 20, 1) = '.' THEN
-           strftime('%Y-%m-%dT%H:%M:%S.', substr(created_at, 1, 19) || substr(created_at, -zone_length))
-             || rtrim(substr(created_at, 21, length(created_at) - 20 - zone_length), '0')
-         ELSE strftime('%Y-%m-%dT%H:%M:%S.', created_at) END AS instant
-       FROM candidates
      ), runs AS (
        SELECT repo_id, workflow_id, status, conclusion,
          ROW_NUMBER() OVER (PARTITION BY repo_id, workflow_id ORDER BY instant DESC, id DESC) AS newest,

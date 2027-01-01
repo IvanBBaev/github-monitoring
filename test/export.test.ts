@@ -305,6 +305,36 @@ test("workflow exports filter and order by UTC instant while retaining the origi
   );
 });
 
+test("workflow exports order fractions within a millisecond before breaking exact ties by id", async () => {
+  const created = {
+    1: "2024-02-29T00:00:00.0004Z",
+    2: "2024-02-28T23:00:00.00001-01:00",
+    3: "2024-02-29T02:00:00.000100+02:00",
+    4: "2024-02-29T00:00:00.0001Z",
+    5: day,
+    6: "2024-02-29T00:00:00.000000Z",
+  };
+  seed(created);
+  const expected = [5, 6, 2, 3, 4, 1];
+  const json = await cli("workflow_runs", "--json");
+  assert.equal(json.code, 0, json.err);
+  const rows = JSON.parse(json.out) as { id: number; created_at: string }[];
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    expected,
+  );
+  assert.equal(rows[2]?.created_at, created[2]);
+  const csv = await cli("workflow_runs", "--csv", "--since", day);
+  assert.equal(csv.code, 0, csv.err);
+  assert.deepEqual(
+    csv.out
+      .split("\n")
+      .slice(1)
+      .map((row) => Number(row.split(",")[0])),
+    expected,
+  );
+});
+
 test("hour 24 is excluded from workflow date filters and ranges but preserved in raw exports", async () => {
   seed({
     1: "2024-03-01T24:15:00Z",

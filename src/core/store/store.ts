@@ -122,6 +122,14 @@ function calendarDaySql(column: "created_at" | "seen_at") {
 export const runDaySql = calendarDaySql("created_at");
 export const seenDaySql = calendarDaySql("seen_at");
 
+// SQLite rounds timestamps to milliseconds. Sort by UTC whole seconds and
+// the original fractional digits, dropping trailing zeros as in compareInstants.
+const zoneLengthSql = "(CASE WHEN substr(created_at, -1) = 'Z' THEN 1 ELSE 6 END)";
+export const runInstantSql = `CASE WHEN substr(created_at, 20, 1) = '.' THEN
+  strftime('%Y-%m-%dT%H:%M:%S.', substr(created_at, 1, 19) || substr(created_at, -${zoneLengthSql}))
+    || rtrim(substr(created_at, 21, length(created_at) - 20 - ${zoneLengthSql}), '0')
+  ELSE strftime('%Y-%m-%dT%H:%M:%S.', created_at) END`;
+
 export class Store implements HttpCache {
   readonly #db: DatabaseSync;
 

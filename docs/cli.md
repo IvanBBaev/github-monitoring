@@ -224,6 +224,9 @@ github-monitoring export <table> [--format csv|json] [--since <day>] [--repo ...
 
 Raw rows of one table, for spreadsheets and other tools. A workflow export with
 `--since` skips impossible creation dates. Omit the date filter to inspect every row.
+Workflow runs appear in creation order, including fractions of a millisecond.
+Equal instants sort by repository ID and then run ID. CSV and JSON retain the
+original timestamp and offset.
 
 ### `doctor` (M2)
 

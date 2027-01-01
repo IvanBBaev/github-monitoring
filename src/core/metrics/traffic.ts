@@ -99,5 +99,9 @@ export function trafficReport(
     referrerTrend: referrers
       .sort((a, b) => a.day.localeCompare(b.day))
       .map(({ repoId, day, referrer, count }) => ({ repo: names.get(repoId)!, day, referrer, count })),
+    // A title can change between collections. Identify each page by repository and path.
+    pageTrend: paths
+      .sort((a, b) => a.day.localeCompare(b.day))
+      .map(({ repoId, day, path, count }) => ({ repo: names.get(repoId)!, day, path, count })),
   };
 }

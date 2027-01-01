@@ -291,6 +291,10 @@ function writeTraffic(io: Io, report: Traffic) {
   for (const point of report.referrerTrend) {
     io.out(`${point.day}\t${plain(point.repo)}\t${plain(point.referrer)}\t${point.count}`);
   }
+  if (report.pageTrend.length) io.out("Snapshot\tRepository\tPath\tRolling 14-day count");
+  for (const point of report.pageTrend) {
+    io.out(`${point.day}\t${plain(point.repo)}\t${plain(point.path)}\t${point.count}`);
+  }
 }
 
 function writeTrafficCsv(io: Io, report: Traffic) {
@@ -355,6 +359,15 @@ function writeTrafficCsv(io: Io, report: Traffic) {
       repo: item.repo,
       start: item.day,
       referrer: item.referrer,
+      count14d: item.count,
+    });
+  }
+  for (const item of report.pageTrend) {
+    row({
+      kind: "page-trend",
+      repo: item.repo,
+      start: item.day,
+      path: item.path,
       count14d: item.count,
     });
   }

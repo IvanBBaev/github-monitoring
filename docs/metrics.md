@@ -57,6 +57,7 @@ Source: `traffic_daily`, `traffic_referrers`, `traffic_paths`.
 | **Referrers** | Latest snapshot: top sources by `count` | Ranked horizontal bars |
 | **Popular pages** | Latest snapshot: top paths by `count` | Ranked horizontal bars |
 | **Referrer trend** | One referrer's snapshot `count` over time | Line (each point is a 14-day total, and the subtitle must say so) |
+| **Page trend** | Snapshot `count` for one repository and path over time, even if its title changes | Line with gaps on days outside the top ten. Each point covers 14 days |
 
 Limits that the UI must state:
 

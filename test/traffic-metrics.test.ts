@@ -139,6 +139,30 @@ test("a newer page snapshot supersedes older referrers and a later empty collect
   assert.deepEqual(current.pages, []);
   assert.deepEqual(current.referrers, []);
   assert.equal(current.referrerTrend.length, 1);
+  assert.deepEqual(current.pageTrend, [{ repo: "me/app", day: "2026-03-13", path: "/a", count: 3 }]);
+});
+
+test("page history keeps each rolling count by path without filling gaps or mixing repositories", () => {
+  const page = { repoId: 1, title: "Current", path: "/a", day: "2026-03-16", count: 3, uniques: 1 };
+  const paths = [
+    page,
+    { ...page, day: "2026-03-14", title: "Earlier", count: 10 },
+    { ...page, day: "2026-03-15", repoId: 2, count: 7 },
+    { ...page, day: "2026-03-02" },
+    { ...page, day: "2026-03-17" },
+    { ...page, repoId: 3 },
+  ];
+  const report = trafficReport({ ...empty, paths }, repos, "14d", now);
+  assert.deepEqual(report.pageTrend, [
+    { repo: "me/app", day: "2026-03-14", path: "/a", count: 10 },
+    { repo: "org/lib", day: "2026-03-15", path: "/a", count: 7 },
+    { repo: "me/app", day: "2026-03-16", path: "/a", count: 3 },
+  ]);
+  assert.deepEqual(
+    report.pages.map((item) => item.count),
+    [7, 3],
+  );
+  assert.equal(report.totals.views, null);
 });
 
 test("an empty selection has neither inferred counts nor ranked observations", () => {

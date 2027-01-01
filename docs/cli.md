@@ -160,6 +160,11 @@ A dot (·) marks a bucket with other completed runs but none for that event.
 A blank marks a bucket with no completed runs in the group. JSON and CSV include
 the exact counts per bucket.
 
+`report traffic` includes the history of popular paths in the table, in JSON as
+`pageTrend` and in CSV as `page-trend` rows. Each point is the rolling 14-day count
+for one repository and path. Missing days have no point. The windows overlap,
+so adding the points would count some visits more than once.
+
 `report ci` exits 1 when any default-branch workflow is red, so it can gate a script;
 `--no-fail` turns that off.
 

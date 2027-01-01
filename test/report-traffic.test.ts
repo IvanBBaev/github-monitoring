@@ -143,6 +143,7 @@ test("offline JSON selects tracked repositories and the last 14 days by default"
     report.referrerTrend.map((point) => point.count),
     [50, 6],
   );
+  assert.deepEqual(report.pageTrend, [{ repo: "me/App", path: "/a", day: day(1), count: 3 }]);
 });
 
 test("explicit filters are case-insensitive, include untracked data once and reject gone or unknown names", async () => {
@@ -171,6 +172,7 @@ test("CSV distinguishes measurements, gaps and rolling values and escapes spread
   assert.ok(rows.some((line) => line.startsWith("referrer,") && line.endsWith("'=source,,,6,1")));
   assert.ok(rows.some((line) => line.startsWith("page,") && line.includes('/a,"One, ""two""')));
   assert.equal(rows.filter((line) => line.startsWith("referrer-trend,")).length, 2);
+  assert.ok(rows.includes(`page-trend,14d,,${day(1)},me/App,,,,,,/a,,3,`));
 });
 
 test("text states collection limits, shows sparklines and strips terminal controls", async () => {
@@ -183,6 +185,9 @@ test("text states collection limits, shows sparklines and strips terminal contro
   assert.match(result.out, /daily per repository and cannot be summed/);
   assert.match(result.out, /Top 10 .*rolling 14-day totals/);
   assert.ok(result.out.includes(`Latest snapshot: me/App ${day(1)}`));
+  assert.ok(
+    result.out.includes(`Snapshot\tRepository\tPath\tRolling 14-day count\n${day(1)}\tme/App\t/a\t3`),
+  );
   assert.equal(result.out.includes("\u001b"), false);
   const weekly = await cli("--range=90d");
   assert.match(weekly.out, /week, UTC/);

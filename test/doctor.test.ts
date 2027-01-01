@@ -147,6 +147,32 @@ test("doctor catches copied tables that lost the key required for repeat writes"
   }
 });
 
+test("doctor checks that a restored collection ID still follows the inserted rowid", async () => {
+  for (const [label, declaration, suffix, ok] of [
+    ["copy", "INT UNIQUE", "", false],
+    ["int-key", "INT PRIMARY KEY", "", false],
+    ["desc", "INTEGER PRIMARY KEY DESC", "", false],
+    ["without", "INTEGER PRIMARY KEY", " WITHOUT ROWID", false],
+    ["alias", "INTEGER PRIMARY KEY", "", true],
+  ] as const) {
+    const path = join(directory, `journal-${label}.db`);
+    const db = new DatabaseSync(path);
+    for (const sql of MIGRATIONS) db.exec(sql);
+    db.exec(`PRAGMA user_version = ${MIGRATIONS.length}`);
+    db.exec("DROP TABLE collections");
+    db.exec(`CREATE TABLE collections (
+      id ${declaration}, started_at TEXT, finished_at TEXT, source TEXT, areas TEXT,
+      requests INTEGER, not_modified INTEGER, rate_limited INTEGER, errors TEXT
+    )${suffix}`);
+    db.close();
+    const bytes = readFileSync(path);
+    const result = await doctor(path, "--json");
+    assert.equal(result.code, ok ? 0 : 1, label);
+    if (!ok) assert.match(result.out, /collections\.id must be an INTEGER PRIMARY KEY/);
+    assert.deepEqual(readFileSync(path), bytes);
+  }
+});
+
 test("doctor accepts an equivalent full unique index after a restore", async () => {
   const path = join(directory, "indexed.db");
   new Store(path).close();

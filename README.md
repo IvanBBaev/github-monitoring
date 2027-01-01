@@ -37,7 +37,8 @@ node dist/cli.js repos untrack owner/name
 
 `doctor` checks the Node version, SQLite schema version, required tables, columns and
 unique keys used for upserts offline. A table restored without its key can reject the
-next collection or accumulate duplicate rows.
+next collection or accumulate duplicate rows. The collection journal also needs an
+integer primary key that matches the inserted row ID so each run can record its outcome.
 It opens the selected store read-only and never creates a missing database or runs migrations.
 Use `doctor --db path/to/data.db --json` for structured diagnostics. Exit code 1 means a local
 check failed. Token, account, permission and rate-limit checks are still planned.

@@ -53,8 +53,12 @@ export function inspectStore(path: string): StoreInspection {
       }
       // Check the columns of the declared schema before suggesting a migration.
       // SQLite matches ASCII identifiers case-insensitively. Report only known names.
-      const columns = db.prepare("SELECT lower(name) AS name, pk FROM pragma_table_info(?)");
-      const indexes = db.prepare('SELECT name FROM pragma_index_list(?) WHERE "unique" = 1 AND partial = 0');
+      const columns = db.prepare(
+        "SELECT lower(name) AS name, upper(type) AS type, pk FROM pragma_table_info(?)",
+      );
+      const indexes = db.prepare(
+        'SELECT name, origin FROM pragma_index_list(?) WHERE "unique" = 1 AND partial = 0',
+      );
       const indexed = db.prepare("SELECT lower(name) AS name FROM pragma_index_info(?)");
       for (const [table, fields] of required) {
         const info = columns.all(table);
@@ -63,6 +67,16 @@ export function inspectStore(path: string): StoreInspection {
         if (missing) {
           const fix = `Missing column ${table}.${missing}. Check --db or restore a complete backup.`;
           return { schema, expected, fix };
+        }
+        if (table === "collections") {
+          // startCollection returns lastInsertRowid and finishCollection updates by id.
+          // A separate primary key index (including WITHOUT ROWID) breaks that link.
+          const id = info.find((row) => row["name"] === "id");
+          const separate = indexes.all(table).some((index) => index["origin"] === "pk");
+          if (id?.["type"] !== "INTEGER" || id["pk"] !== 1 || separate) {
+            const fix = "collections.id must be an INTEGER PRIMARY KEY alias for rowid. Restore a backup.";
+            return { schema, expected, fix };
+          }
         }
         const key = upsertKeys.get(table);
         if (!key) continue;

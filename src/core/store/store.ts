@@ -433,9 +433,10 @@ export class Store implements HttpCache {
   hasRun(run: RunInput): boolean {
     const stored = this.#db
       .prepare(
-        "SELECT status, conclusion, updated_at, run_attempt FROM workflow_runs WHERE id = ? AND repo_id = ?",
+        `SELECT status, conclusion, updated_at, run_attempt FROM workflow_runs
+         WHERE id = ? AND repo_id = ? AND workflow_id = ?`,
       )
-      .get(run.id, run.repoId) as Row | undefined;
+      .get(run.id, run.repoId, run.workflowId) as Row | undefined;
     return (
       stored !== undefined &&
       stored["status"] === run.status &&
@@ -454,12 +455,12 @@ export class Store implements HttpCache {
             run_attempt, created_at, run_started_at, updated_at, html_url)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
-           workflow_id = excluded.workflow_id, name = excluded.name,
+           name = excluded.name,
            head_branch = excluded.head_branch, head_sha = excluded.head_sha, event = excluded.event,
            status = excluded.status, conclusion = excluded.conclusion, run_attempt = excluded.run_attempt,
            created_at = excluded.created_at, run_started_at = excluded.run_started_at,
            updated_at = excluded.updated_at, html_url = excluded.html_url
-         WHERE repo_id = excluded.repo_id AND (
+         WHERE repo_id = excluded.repo_id AND workflow_id = excluded.workflow_id AND (
            excluded.run_attempt > run_attempt
            OR (excluded.run_attempt = run_attempt
                AND COALESCE(julianday(excluded.updated_at), -1) >= COALESCE(julianday(updated_at), -1)
@@ -481,12 +482,17 @@ export class Store implements HttpCache {
         run.updatedAt,
         run.htmlUrl,
       );
-    // Ignore stale attempts, but a conflicting repository invalidates the entire page walk.
+    // Ignore stale attempts, but a run cannot move between repositories or workflows on retry.
     if (write.changes === 0) {
-      const conflict = this.#db
-        .prepare("SELECT 1 FROM workflow_runs WHERE id = ? AND repo_id <> ?")
-        .get(run.id, run.repoId);
-      if (conflict) throw new Error("Workflow run ID belongs to another repository. Retry collection.");
+      const owner = this.#db
+        .prepare("SELECT repo_id, workflow_id FROM workflow_runs WHERE id = ?")
+        .get(run.id) as Row | undefined;
+      if (owner && owner["repo_id"] !== run.repoId) {
+        throw new Error("Workflow run ID belongs to another repository. Retry collection.");
+      }
+      if (owner && owner["workflow_id"] !== run.workflowId) {
+        throw new Error("Workflow run ID belongs to another workflow. Retry collection.");
+      }
     }
   }
 

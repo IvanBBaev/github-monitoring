@@ -11,8 +11,8 @@ One SQLite file. Opened with `PRAGMA journal_mode = WAL` and `PRAGMA busy_timeou
   `INTEGER`; in TypeScript read them as `number` (all current ids are below 2^53).
 - **`NULL` means "not collected"**; `0` means "measured zero". Charts must show the difference.
 - Rows are written with upserts so that every collector is idempotent.
-- A workflow run belongs to one repository ID across attempts and renames. A conflicting
-  repository ID aborts that repository's run refresh or backfill month before its checkpoint advances.
+- A run keeps its repository ID and workflow ID across attempts and renames. A conflict
+  in either ID aborts the repository's run refresh or backfill month before its checkpoint advances.
 - No foreign-key constraints: rows of a repository that disappeared are kept as history.
 
 ## Migrations

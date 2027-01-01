@@ -25,6 +25,37 @@ async function setup(t: TestContext) {
   return { store, runs, refresh };
 }
 
+test("a run cannot move to another workflow during refresh or backfill", async (t) => {
+  const { store, runs, refresh } = await setup(t);
+  assert.deepEqual((await refresh("2026-12-23")).errors, []);
+  const before = store.completedRuns([1]);
+  const now = new Date("2026-12-30T08:00:00Z");
+  const report = () => ciReport(store.completedRuns([1]), store.listRepos(), "14d", "workflow", now);
+
+  // An otherwise identical run must not count as an unchanged page.
+  runs[0]!.workflow_id = 2;
+  assert.match((await refresh("2026-12-24")).errors[0]!.message, /another workflow/);
+
+  // The fake server returns the valid newer run first. A conflict must roll it back too.
+  runs.push({ id: 9, created_at: "2026-12-28T08:00:00Z", workflow_id: 2 });
+  runs[0] = { ...runs[0]!, run_attempt: 2, conclusion: "success", updated_at: "2026-12-29T08:00:00Z" };
+  for (const backfill of [false, true]) {
+    const result = await refresh("2026-12-30", backfill);
+    assert.match(result.errors[0]!.message, /another workflow/);
+    assert.deepEqual(store.completedRuns([1]), before);
+    assert.equal(store.getMeta("runs.deep.1"), "2026-12-23");
+    assert.equal(store.getMeta("backfill.runs.1"), undefined);
+    assert.equal(report().red.length, 1);
+    assert.equal(overviewRows(store, [1], null, now)[0]?.lastConclusion, "failure");
+  }
+  runs[0] = { ...runs[0], workflow_id: 1, name: "Renamed CI" };
+  assert.deepEqual((await refresh("2026-12-30", true)).errors, []);
+  assert.equal(store.getMeta("backfill.runs.1"), "2026-12");
+  assert.equal(store.completedRuns([1]).find((run) => run.id === 8)?.name, "Renamed CI");
+  assert.equal(store.counts().runs, 2);
+  assert.equal(report().red.length, 0);
+});
+
 test("malformed retry states cannot clear a known failure in CI or overview", async (t) => {
   const { store, runs, refresh } = await setup(t);
   assert.deepEqual((await refresh("2026-12-23")).errors, []);

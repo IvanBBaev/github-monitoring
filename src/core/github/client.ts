@@ -275,12 +275,14 @@ export class GitHubClient {
       throw new GitHubError(response.status, method, url, messageOf(text), sso);
     }
 
+    // A truncated response must not replace a usable body and its validator.
+    const data: unknown = text === "" ? undefined : JSON.parse(text);
     const next = nextLink(response.headers.get("link"), url);
     const etag = response.headers.get("etag");
-    if (method === "GET" && response.status === 200 && etag !== null) {
+    if (method === "GET" && response.status === 200 && etag !== null && data !== undefined) {
       this.#cache?.putCached(url, { etag, body: text, next });
     }
-    return { status: response.status, data: text === "" ? undefined : (JSON.parse(text) as unknown), next };
+    return { status: response.status, data, next };
   }
 
   #readRateLimit(headers: Headers): Date | undefined {

@@ -272,6 +272,28 @@ test("stopping the iteration early sends no further requests", async () => {
   assert.equal(github.log.length, 1);
 });
 
+test("a truncated or empty 200 cannot replace the last usable conditional response", async () => {
+  const cache = memoryCache();
+  const url = github.url + "/user";
+  const entry = { etag: '"original"', body: '{"id":1}' };
+  cache.putCached(url, entry);
+  const sent: (string | null)[] = [];
+  const api = client({
+    cache,
+    fetch: (_url: string, init: RequestInit) => {
+      sent.push(new Headers(init.headers).get("if-none-match"));
+      if (sent.length === 3) return Promise.resolve(new Response(null, { status: 304 }));
+      const body = sent.length === 1 ? '{"id":' : "";
+      return Promise.resolve(new Response(body, { headers: { etag: '"new"' } }));
+    },
+  });
+  await assert.rejects(api.get("/user"), SyntaxError);
+  assert.deepEqual(cache.getCached(url), entry);
+  assert.equal(await api.get("/user"), undefined);
+  assert.deepEqual(await api.get("/user"), { id: 1 });
+  assert.deepEqual(sent, [entry.etag, entry.etag, entry.etag]);
+});
+
 test("a changed response replaces the cached one", async () => {
   github.repos = manyRepos(1);
   const api = client({ cache: memoryCache() });

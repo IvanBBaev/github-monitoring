@@ -120,6 +120,10 @@ where `owner` is a random id of the process.
 - Page through `/repos/{o}/{r}/actions/runs`, newest first.
 - For each run ask `store.hasRun`, which is true when the stored row already has the same `status`, `conclusion`, `updated_at` and `run_attempt`.
 - **Stop when a whole page changed nothing**, or after `maxRunPages` pages.
+- Require a stable nonnegative integer `total_count` across pages. At the end of the
+  list, the distinct run IDs must match that count. Only the two deliberate stops
+  above may leave older IDs unread. A truncated walk leaves the previous runs and
+  weekly checkpoint intact.
 - **Write only after the walk is over**, in one transaction. Storing page by page would leave
   a permanent hole when a later page fails: the next collection would find page one unchanged
   and stop there. The pages already read are in the HTTP cache, so the retry gets them free.

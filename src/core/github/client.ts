@@ -50,6 +50,8 @@ export interface PageOptions extends GetOptions {
   itemsKey?: string;
   /** For callers that must detect a list cut short despite having no next link. */
   onTotalCount?: (value: unknown) => void;
+  /** Probe a full cached page with a missing Link when the count promises more items. */
+  probeIncompleteEnd?: boolean;
 }
 
 export type WriteMethod = "POST" | "PATCH" | "PUT" | "DELETE";
@@ -146,6 +148,7 @@ export class GitHubClient {
   /** Yields a list one page at a time, so the caller can stop early without paying for the rest. */
   async *pages<T>(path: string, options: PageOptions = {}): AsyncGenerator<T[], void, void> {
     let url: string | undefined = this.#url(path, { per_page: 100, ...options.query });
+    let received = 0;
     while (url !== undefined) {
       const response: RawResponse = await this.#getWithRetry(url, options);
       const items =
@@ -155,10 +158,13 @@ export class GitHubClient {
       if (!Array.isArray(items)) {
         throw new GitHubError(response.status, "GET", url, "expected a list in the response");
       }
-      options.onTotalCount?.((response.data as Record<string, unknown>)["total_count"]);
+      const total = (response.data as Record<string, unknown>)["total_count"];
+      options.onTotalCount?.(total);
+      received += items.length;
       yield items as T[];
-      const probe = path === "/user/repos" && response.unconfirmedEnd;
-      url = probe ? afterFullRepoPage(url, items.length) : response.next;
+      const incomplete = options.probeIncompleteEnd && typeof total === "number" && received < total;
+      const probe = response.unconfirmedEnd && (path === "/user/repos" || incomplete);
+      url = probe ? afterFullPage(url, items.length) : response.next;
     }
   }
 
@@ -310,13 +316,12 @@ function retryDeadline(value: string, now: number): Date | undefined {
   return date;
 }
 
-// /user/repos has page numbers but no total_count. Appending a repository after
-// a full last page changes neither the cached body nor necessarily its ETag.
-function afterFullRepoPage(url: string, count: number): string | undefined {
+// A 304 can omit Link even though the next page is now available.
+function afterFullPage(url: string, count: number): string | undefined {
   const next = new URL(url);
   if (count === 0 || count !== Number(next.searchParams.get("per_page"))) return undefined;
   const page = Number(next.searchParams.get("page") ?? 1);
-  if (!Number.isSafeInteger(page) || page < 1) throw new Error("Invalid repository page number.");
+  if (!Number.isSafeInteger(page) || page < 1) throw new Error("Invalid page number.");
   next.searchParams.set("page", String(page + 1));
   return next.toString();
 }

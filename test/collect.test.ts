@@ -637,6 +637,69 @@ test("an interrupted deep pass stays due and retries from cached pages", async (
   assert.deepEqual(attempt(), [{ run_attempt: 2 }]);
 });
 
+test("a missing next link or repeated ID cannot hide a late retry for another week", async () => {
+  const runs = runHistory(101);
+  assert.deepEqual((await run(firstPass)).errors, []);
+  const saved = store.completedRuns([1]);
+  runs[0]!.run_attempt = 2; // The oldest run belongs on the second page.
+  runs[100]!.run_attempt = 2;
+  const first = runs.slice(1).reverse();
+  const repo = github.repos[0]!;
+  for (const partial of [[], [...first, first[0]!], first]) {
+    repo.runWindows = { "": { total: 101, runs: partial } };
+    const result = await run({ areas: ["runs"] });
+    assert.match(result.errors[0]!.message, /Incomplete workflow run list/);
+    assert.deepEqual(store.completedRuns([1]), saved);
+    assert.equal(store.getMeta("runs.deep.1"), "2026-12-23");
+  }
+  // The full first page has the same ETag after recovery. Its 304 omits Link,
+  // and the cached 200 had none either, so only total_count reveals page two.
+  delete repo.runWindows;
+  github.log = [];
+  assert.deepEqual((await run({ areas: ["runs"] })).errors, []);
+  assert.equal(github.requestsTo("/actions/runs"), 2);
+  assert.equal(store.getMeta("runs.deep.1"), "2026-12-30");
+  assert.equal(store.completedRuns([1]).filter((row) => row.runAttempt === 2).length, 2);
+});
+
+test("a full cached last page needs no probe when the run count is complete", async () => {
+  const runs = runHistory(100);
+  assert.deepEqual((await run(firstPass)).errors, []);
+  github.log = [];
+  assert.deepEqual((await run({ areas: ["runs"] })).errors, []);
+  assert.equal(github.requestsTo("/actions/runs"), 1);
+  const retry = { ...runs[0]!, run_attempt: 2 };
+  github.repos[0]!.runWindows = { "": { total: 0, runs: [retry] } };
+  const daily = await run({ areas: ["runs"] });
+  assert.match(daily.errors[0]!.message, /Incomplete workflow run list/);
+  assert.equal(store.completedRuns([1]).find((row) => row.id === retry.id)?.runAttempt, 1);
+});
+
+test("invalid or changing totals leave a weekly pass due even when the final count fits", async () => {
+  runHistory(101);
+  assert.deepEqual((await run(firstPass)).errors, []);
+  const path = "/repos/me/app/actions/runs";
+  const cached = store.getCached(`${github.url}${path}?per_page=100`)!;
+  for (const total_count of [undefined, "0", -1, 0.5]) {
+    github.failures.set(path, { status: 200, body: JSON.stringify({ total_count, workflow_runs: [] }) });
+    const result = await run({ areas: ["runs"] });
+    assert.match(result.errors[0]!.message, /Invalid workflow run count/);
+    assert.equal(store.getMeta("runs.deep.1"), "2026-12-23");
+  }
+  github.failures.set(path, {
+    status: 200,
+    body: cached.body,
+    headers: { link: `<${github.url}/second>; rel="next"` },
+  });
+  github.failures.set("/second", {
+    status: 200,
+    body: JSON.stringify({ total_count: 100, workflow_runs: [] }),
+  });
+  const result = await run({ areas: ["runs"] });
+  assert.match(result.errors[0]!.message, /Workflow run count changed/);
+  assert.equal(store.getMeta("runs.deep.1"), "2026-12-23");
+});
+
 test("a weekly pass stops at unchanged history outside the 30 UTC days", async () => {
   runHistory(201, 0); // November 30
   await run(firstPass);

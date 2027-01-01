@@ -20,18 +20,38 @@ export async function collectRuns(
   const from = midnight - 29 * DAY;
   const fetched: RunInput[] = [];
   let pages = 0;
+  let total: number | undefined;
+  let stoppedEarly = false;
   for await (const page of client.pages<ApiRun>(`/repos/${repo.fullName}/actions/runs`, {
     itemsKey: "workflow_runs",
+    probeIncompleteEnd: true,
+    onTotalCount: (value) => {
+      if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+        throw new Error("Invalid workflow run count in the response.");
+      }
+      if (total !== undefined && total !== value) {
+        throw new Error("Workflow run count changed during collection. Retry the refresh.");
+      }
+      total = value;
+    },
   })) {
     checkActive();
+    if (!page.length) break;
     const runs = page.map((run) => toRow(repo.id, run));
     fetched.push(...runs);
-    if (++pages >= maxPages) break;
     // Re-runs keep their original creation time. Once a week, look past unchanged
     // pages until the newest-first walk crosses the first of the last 30 UTC days.
-    const oldest = runs.at(-1);
-    if (deep && oldest && Date.parse(oldest.createdAt) >= from) continue;
-    if (runs.every((run) => store.hasRun(run))) break;
+    const recent = deep && Date.parse(runs.at(-1)!.createdAt) >= from;
+    if (++pages >= maxPages || (!recent && runs.every((run) => store.hasRun(run)))) {
+      stoppedEarly = true;
+      break;
+    }
+  }
+  // Only a deliberate stop may leave older IDs unread. A missing next link
+  // must not postpone the retry of an incomplete weekly pass by seven days.
+  const distinct = new Set(fetched.map((run) => run.id)).size;
+  if (total === undefined || distinct > total || (!stoppedEarly && distinct < total)) {
+    throw new Error("Incomplete workflow run list. Retry the refresh.");
   }
   // Written only once the walk is over. Storing page by page would leave a hole when a later page
   // fails: the next collection would find page one unchanged and never look further.

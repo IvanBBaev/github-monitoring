@@ -233,7 +233,12 @@ github-monitoring doctor [--db <path>] [--json]
 
 The offline checks report the Node version, whether the store opens read-only, its schema
 version and the presence of the required tables and columns. A missing column is reported
-by its expected name before suggesting a migration. The command never creates a missing store
+by its expected name before suggesting a migration. An extra required column without
+a default can prevent collection. The check names the affected table and keeps
+unknown column names private. Optional and defaulted extra columns are accepted.
+The check also covers required fields omitted from an insert, such as `repos.gone`
+when a restored table has lost its default.
+The command never creates a missing store
 or upgrades an older schema. It exits 1 on a failed check and suggests a fix. JSON output
 includes `offline`, `ok`, `node` and `store`. Each check has a nullable `fix` field.
 

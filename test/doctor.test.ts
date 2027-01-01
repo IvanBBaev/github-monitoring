@@ -228,11 +228,55 @@ test("doctor accepts an equivalent full unique index after a restore", async () 
   assert.equal(result.err, "");
 });
 
+test("doctor reports extra mandatory columns that would stop collection without exposing their names", async () => {
+  for (const [table, version] of [
+    ["repos", 1],
+    ["collections", MIGRATIONS.length],
+  ] as const) {
+    const path = join(directory, `required-${table}.db`);
+    const db = new DatabaseSync(path);
+    for (const sql of MIGRATIONS.slice(0, version)) db.exec(sql);
+    db.exec(`PRAGMA user_version = ${version}`);
+    db.exec(`ALTER TABLE ${table} ADD COLUMN private_label TEXT NOT NULL`);
+    db.close();
+
+    const bytes = readFileSync(path);
+    const result = await doctor(path, "--json");
+    assert.equal(result.code, 1);
+    assert.ok(result.out.includes(`An extra required column in ${table}`));
+    assert.doesNotMatch(result.out, /private_label|run status to migrate/);
+    assert.deepEqual(readFileSync(path), bytes);
+  }
+});
+
+test("doctor checks known fields left out of at least one collector insert", async () => {
+  for (const [table, column, type] of [
+    ["repos", "gone", "INTEGER"],
+    ["traffic_daily", "views", "INTEGER"],
+    ["traffic_daily", "clone_uniques", "INTEGER"],
+    ["collections", "finished_at", "TEXT"],
+  ] as const) {
+    const path = join(directory, `omitted-${column}.db`);
+    new Store(path).close();
+    const db = new DatabaseSync(path);
+    db.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`);
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type} NOT NULL`);
+    db.close();
+
+    const bytes = readFileSync(path);
+    const result = await doctor(path, "--json");
+    assert.equal(result.code, 1);
+    assert.ok(result.out.includes(`Required column ${table}.${column} has no default`));
+    assert.deepEqual(readFileSync(path), bytes);
+  }
+});
+
 test("extra columns do not make a compatible store fail inspection", async () => {
   const path = join(directory, "extra.db");
   new Store(path).close();
   const db = new DatabaseSync(path);
   db.exec("ALTER TABLE repos ADD COLUMN optional_field TEXT");
+  db.exec("ALTER TABLE repos ADD COLUMN defaulted_field TEXT NOT NULL DEFAULT 'local'");
   db.close();
   const result = await doctor(path);
   assert.equal(result.code, 0);

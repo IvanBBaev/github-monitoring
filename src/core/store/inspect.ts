@@ -15,6 +15,22 @@ const requiredKeys = new Map<string, string[]>([
   ["workflow_runs", ["id"]],
 ]);
 
+// Even known fields may be absent from an INSERT. A repo starts with gone
+// defaulted, views and clones arrive separately, and a collection starts
+// before its result is known. The journal's rowid is checked separately.
+const omittedOnInsert = new Set([
+  "repos.gone",
+  "traffic_daily.views",
+  "traffic_daily.view_uniques",
+  "traffic_daily.clones",
+  "traffic_daily.clone_uniques",
+  "collections.finished_at",
+  "collections.requests",
+  "collections.not_modified",
+  "collections.rate_limited",
+  "collections.errors",
+]);
+
 export interface StoreInspection {
   schema: number | null;
   expected: number;
@@ -58,7 +74,8 @@ export function inspectStore(path: string): StoreInspection {
       // Check the columns of the declared schema before suggesting a migration.
       // SQLite matches ASCII identifiers case-insensitively. Report only known names.
       const columns = db.prepare(
-        "SELECT lower(name) AS name, upper(type) AS type, pk FROM pragma_table_info(?)",
+        `SELECT lower(name) AS name, upper(type) AS type, pk, "notnull" AS required,
+                dflt_value AS fallback FROM pragma_table_info(?)`,
       );
       const indexes = db.prepare(
         'SELECT name, origin FROM pragma_index_list(?) WHERE "unique" = 1 AND partial = 0',
@@ -70,6 +87,22 @@ export function inspectStore(path: string): StoreInspection {
         const missing = fields.find((field) => !found.has(field));
         if (missing) {
           const fix = `Missing column ${table}.${missing}. Check --db or restore a complete backup.`;
+          return { schema, expected, fix };
+        }
+        // The collector names the columns it writes. A restored table can have
+        // every expected field and still reject inserts into that column list.
+        for (const row of info) {
+          if (!row["required"]) continue;
+          const name = String(row["name"]);
+          const known = fields.includes(name);
+          if (known && !omittedOnInsert.has(`${table}.${name}`)) continue;
+          const fallback = row["fallback"];
+          if (typeof fallback === "string" && fallback.trim().toUpperCase() !== "NULL") continue;
+          // SQLite supplies an omitted INTEGER PRIMARY KEY when it aliases rowid.
+          const integerKey = row["type"] === "INTEGER" && row["pk"] === 1;
+          if (integerKey && !indexes.all(table).some((i) => i["origin"] === "pk")) continue;
+          const field = known ? `Required column ${table}.${name}` : `An extra required column in ${table}`;
+          const fix = `${field} has no default. Restore a compatible backup.`;
           return { schema, expected, fix };
         }
         if (table === "collections") {

@@ -190,6 +190,13 @@ because the same visitor can appear on multiple days.
 for one repository and path. Missing days have no point. The windows overlap,
 so adding the points would count some visits more than once.
 
+On UTF-8 terminals, daily reports also plot each referrer and page path
+separately for each repository. Each row shows its own peak and one rolling
+14-day count per snapshot day. A dot (·) marks a recorded zero. A blank
+can mean that the source fell out of the top ten or that no snapshot was
+taken. Weekly and monthly reports keep the individual snapshot rows without
+combining their overlapping counts.
+
 `report ci` exits 1 when any default-branch workflow is red, so it can gate a script;
 `--no-fail` turns that off.
 

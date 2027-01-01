@@ -311,7 +311,37 @@ function writeTrafficTrends(io: Io, report: Traffic) {
   }
 }
 
+function writeRankingTrends(io: Io, report: Traffic) {
+  // Each snapshot is already a rolling total. A missing day may simply mean
+  // the source fell out of the top ten. Never sum or carry a count forward.
+  if (report.bucket !== "day" || !(report.referrerTrend.length || report.pageTrend.length)) return;
+  const days = new Map(report.buckets.map(({ start }, index) => [start, index]));
+  io.out(`Daily snapshots of rolling ${report.rollingDays}-day counts` + sparklineLegend);
+  io.out("Trend\tPeak\tRepository\tRanking\tSource");
+  for (const [kind, points] of [
+    ["Referrer", report.referrerTrend],
+    ["Path", report.pageTrend],
+  ] as const) {
+    const series = new Map<string, Map<string, (number | null)[]>>();
+    for (const point of points) {
+      const label = "path" in point ? point.path : point.referrer;
+      const sources = series.get(point.repo) ?? new Map<string, (number | null)[]>();
+      const row = sources.get(label) ?? Array<number | null>(days.size).fill(null);
+      row[days.get(point.day)!] = point.count;
+      sources.set(label, row);
+      series.set(point.repo, sources);
+    }
+    for (const [repo, sources] of series) {
+      for (const [label, row] of sources) {
+        const peak = row.reduce<number>((max, value) => Math.max(max, value ?? 0), 0);
+        io.out([sparkline(row, peak), peak, plain(repo), kind, plain(label)].join("\t"));
+      }
+    }
+  }
+}
+
 function writeTraffic(io: Io, report: Traffic) {
+  const utf8 = /utf-?8/i.test(io.env.LC_ALL || io.env.LC_CTYPE || io.env.LANG || "");
   io.out(`Traffic from stored GitHub data, ${report.from} to ${report.through} (${report.bucket}, UTC)`);
   io.out(
     "Today is partial. History starts up to 14 days before first collection. A dash means not collected.",
@@ -323,9 +353,7 @@ function writeTraffic(io: Io, report: Traffic) {
     io.out("Start\tViews\tClones");
     for (const point of report.buckets)
       io.out(`${point.start}\t${point.views ?? "-"}\t${point.clones ?? "-"}`);
-    if (/utf-?8/i.test(io.env.LC_ALL || io.env.LC_CTYPE || io.env.LANG || "")) {
-      writeTrafficTrends(io, report);
-    }
+    if (utf8) writeTrafficTrends(io, report);
     io.out("Unique visitors and cloners are daily per repository and cannot be summed.");
     if (report.bucket === "day") {
       io.out("Day\tRepository\tUnique visitors\tUnique cloners");
@@ -356,6 +384,7 @@ function writeTraffic(io: Io, report: Traffic) {
   for (const point of report.pageTrend) {
     io.out(`${point.day}\t${plain(point.repo)}\t${plain(point.path)}\t${point.count}`);
   }
+  if (utf8) writeRankingTrends(io, report);
 }
 
 function writeTrafficCsv(io: Io, report: Traffic) {

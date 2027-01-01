@@ -281,11 +281,59 @@ test("unique trends retain measured zeros and leave non-Unicode output alone", a
   assert.doesNotMatch(lines.join("\n"), /Daily unique|Traffic trends|·/);
 });
 
+test("daily ranking trends keep separate rolling counts even without daily traffic", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: anchor });
+  const store = new Store(db);
+  try {
+    store.upsertRepo(repo, "current");
+    store.upsertRepo({ ...repo, id: 2, fullName: "me/other" }, "current");
+    store.putReferrers(1, day(3), [{ referrer: "site\tA", count: 4, uniques: 1 }]);
+    store.putReferrers(1, day(2), [{ referrer: "site\tA", count: 2, uniques: 1 }]);
+    store.putReferrers(1, day(0), [{ referrer: "site\tA", count: 0, uniques: 0 }]);
+    store.putReferrers(2, day(1), [{ referrer: "site\tA", count: 9, uniques: 1 }]);
+    store.putPaths(1, day(3), [{ path: "/docs", title: "First", count: 1, uniques: 1 }]);
+    store.putPaths(1, day(1), [{ path: "/docs", title: "Updated", count: 4, uniques: 2 }]);
+    store.putPaths(2, day(3), [{ path: "/docs", title: "Other", count: 0, uniques: 0 }]);
+  } finally {
+    store.close();
+  }
+  const table = await cli("--range=all");
+  assert.equal(table.code, 0, table.err);
+  assert.match(table.out, /No daily traffic/);
+  assert.match(table.out, /Daily snapshots of rolling 14-day counts .*blank means no data/);
+  const lines = table.out.split("\n");
+  const header = lines.indexOf("Trend\tPeak\tRepository\tRanking\tSource");
+  assert.ok(header >= 0);
+  assert.deepEqual(lines.slice(header + 1), [
+    "█▅ ·\t4\tme/App\tReferrer\tsite A",
+    "  █ \t9\tme/other\tReferrer\tsite A",
+    "▃ █ \t4\tme/App\tPath\t/docs",
+    "·   \t0\tme/other\tPath\t/docs",
+  ]);
+  const weekly = await cli("--range=90d");
+  assert.match(weekly.out, /Snapshot\tRepository\tPath\tRolling 14-day count/);
+  assert.doesNotMatch(weekly.out, /Daily snapshots/);
+});
+
+test("ASCII traffic reports keep the exact snapshots without ranking trends", async () => {
+  seed();
+  const output: string[] = [];
+  const code = await main(["report", "traffic"], {
+    env: { GITHUB_MONITORING_DB: db, PATH: "", LANG: "C" },
+    out: (line) => output.push(line),
+    err: (message) => assert.fail(message),
+  });
+  assert.equal(code, 0);
+  assert.ok(output.includes(`${day(1)}\tme/App\t/a\t3`));
+  assert.doesNotMatch(output.join("\n"), /Daily snapshots|█|·/);
+});
+
 test("an empty store reports missing history without inventing traffic", async () => {
   const result = await cli("--range=all");
   assert.equal(result.code, 0);
   assert.match(result.out, /No daily traffic/);
   assert.match(result.out, /Total views: -\tTotal clones: -/);
+  assert.doesNotMatch(result.out, /Daily snapshots/);
 });
 
 test("CI-only flags, contradictory formats and invalid traffic ranges fail before opening a database", async () => {

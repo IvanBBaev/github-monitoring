@@ -281,6 +281,42 @@ test("unique trends retain measured zeros and leave non-Unicode output alone", a
   assert.doesNotMatch(lines.join("\n"), /Daily unique|Traffic trends|·/);
 });
 
+test("ranking bars use each current table's peak and omit superseded snapshots", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: anchor });
+  const store = new Store(db);
+  try {
+    store.upsertRepo(repo, "initial");
+    store.upsertRepo({ ...repo, id: 2, fullName: "me/other" }, "initial");
+    store.upsertRepo({ ...repo, id: 3, fullName: "me/empty" }, "initial");
+    store.putPaths(1, day(2), [{ path: "/docs", title: "Old", count: 800, uniques: 4 }]);
+    store.upsertRepo({ ...repo, fullName: "me/renamed" }, "current");
+    store.putPaths(1, day(1), [{ path: "/docs", title: "New\tpage", count: 50, uniques: 2 }]);
+    store.putReferrers(1, day(1), [{ referrer: "site", count: 0, uniques: 0 }]);
+    store.putPaths(2, day(0), [
+      { path: "/small", title: "Small", count: 1, uniques: 1 },
+      { path: "/docs", title: "Other", count: 100, uniques: 3 },
+    ]);
+    store.putPaths(3, day(1), [{ path: "/past", title: "Past", count: 900, uniques: 5 }]);
+    store.recordTrafficDay(3, day(0));
+  } finally {
+    store.close();
+  }
+  const table = await cli("--range=90d");
+  assert.equal(table.code, 0, table.err);
+  const lines = table.out.split("\n");
+  const start = lines.indexOf("Count bar (peak 0)\tRepository\tReferrer\tCount\tUniques");
+  assert.ok(start >= 0);
+  assert.deepEqual(lines.slice(start + 1, start + 7), [
+    `${"·".padEnd(16)}\tme/renamed\tsite\t0\t0`,
+    "Count bar (peak 100)\tRepository\tPath\tTitle\tCount\tUniques",
+    `${"█".repeat(16)}\tme/other\t/docs\tOther\t100\t3`,
+    `${"█".repeat(8).padEnd(16)}\tme/renamed\t/docs\tNew page\t50\t2`,
+    `${"█".padEnd(16)}\tme/other\t/small\tSmall\t1\t1`,
+    "Snapshot\tRepository\tReferrer\tRolling 14-day count",
+  ]);
+  assert.ok(lines.includes(`${day(1)}\tme/empty\t/past\t900`));
+});
+
 test("daily ranking trends keep separate rolling counts even without daily traffic", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: anchor });
   const store = new Store(db);
@@ -325,7 +361,9 @@ test("ASCII traffic reports keep the exact snapshots without ranking trends", as
   });
   assert.equal(code, 0);
   assert.ok(output.includes(`${day(1)}\tme/App\t/a\t3`));
-  assert.doesNotMatch(output.join("\n"), /Daily snapshots|█|·/);
+  assert.ok(output.includes("Repository\tReferrer\tCount\tUniques"));
+  assert.ok(output.includes("me/App\t=source\t6\t1"));
+  assert.doesNotMatch(output.join("\n"), /Daily snapshots|Count bar|█|·/);
 });
 
 test("an empty store reports missing history without inventing traffic", async () => {
@@ -333,7 +371,7 @@ test("an empty store reports missing history without inventing traffic", async (
   assert.equal(result.code, 0);
   assert.match(result.out, /No daily traffic/);
   assert.match(result.out, /Total views: -\tTotal clones: -/);
-  assert.doesNotMatch(result.out, /Daily snapshots/);
+  assert.doesNotMatch(result.out, /Daily snapshots|Count bar/);
 });
 
 test("CI-only flags, contradictory formats and invalid traffic ranges fail before opening a database", async () => {

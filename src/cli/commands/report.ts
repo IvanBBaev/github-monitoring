@@ -340,6 +340,25 @@ function writeRankingTrends(io: Io, report: Traffic) {
   }
 }
 
+function writeRanking(io: Io, rows: Traffic["referrers"] | Traffic["pages"], utf8: boolean) {
+  const first = rows[0];
+  if (!first) return;
+  // The metric ranks current snapshots by count. Historical peaks belong only to the trends.
+  const peak = first.count;
+  const source = "path" in first ? "Path\tTitle" : "Referrer";
+  const header = `Repository\t${source}\tCount\tUniques`;
+  io.out(utf8 ? `Count bar (peak ${peak})\t${header}` : header);
+  for (const row of rows) {
+    const labels = "path" in row ? [row.path, row.title] : [row.referrer];
+    const fields = [plain(row.repo), ...labels.map(plain), row.count, row.uniques];
+    if (utf8) {
+      const bar = row.count === 0 ? "·" : "█".repeat(Math.max(1, Math.round((row.count / peak) * 16)));
+      fields.unshift(bar.padEnd(16));
+    }
+    io.out(fields.join("\t"));
+  }
+}
+
 function writeTraffic(io: Io, report: Traffic) {
   const utf8 = /utf-?8/i.test(io.env.LC_ALL || io.env.LC_CTYPE || io.env.LANG || "");
   io.out(`Traffic from stored GitHub data, ${report.from} to ${report.through} (${report.bucket}, UTC)`);
@@ -368,14 +387,8 @@ function writeTraffic(io: Io, report: Traffic) {
     `Top ${report.topLimitPerRepo} referrers and pages per repository, rolling ${report.rollingDays}-day totals at each snapshot.`,
   );
   for (const item of report.snapshotDays) io.out(`Latest snapshot: ${plain(item.repo)} ${item.day}`);
-  if (report.referrers.length) io.out("Repository\tReferrer\tCount\tUniques");
-  for (const item of report.referrers) {
-    io.out(`${plain(item.repo)}\t${plain(item.referrer)}\t${item.count}\t${item.uniques}`);
-  }
-  if (report.pages.length) io.out("Repository\tPath\tTitle\tCount\tUniques");
-  for (const item of report.pages) {
-    io.out(`${plain(item.repo)}\t${plain(item.path)}\t${plain(item.title)}\t${item.count}\t${item.uniques}`);
-  }
+  writeRanking(io, report.referrers, utf8);
+  writeRanking(io, report.pages, utf8);
   if (report.referrerTrend.length) io.out("Snapshot\tRepository\tReferrer\tRolling 14-day count");
   for (const point of report.referrerTrend) {
     io.out(`${point.day}\t${plain(point.repo)}\t${plain(point.referrer)}\t${point.count}`);

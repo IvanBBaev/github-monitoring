@@ -115,9 +115,11 @@ function trend(group: Group): string {
     .join("");
 }
 
-function percent(rate: number | null, count: number, total: number): string {
-  if (rate === null) return "-";
-  const value = `${(rate * 100).toFixed(1)}%`;
+function percent(count: number, total: number): string {
+  if (total === 0) return "-";
+  // Scale the count before dividing. (23 / 80) * 100 falls just below 28.75.
+  const tenths = Math.round((count * 1000) / total);
+  const value = `${(tenths / 10).toFixed(1)}%`;
   return total < 5 ? `${value} (${count} of ${total})` : value;
 }
 
@@ -140,8 +142,8 @@ function writeTable(io: Io, report: Report, now: Date) {
       s.cancelled,
       s.other,
       s.flaky,
-      percent(s.successRate, s.success, s.success + s.failure),
-      percent(s.flakyRate, s.flaky, s.completed),
+      percent(s.success, s.success + s.failure),
+      percent(s.flaky, s.completed),
       s.durationMs?.median ?? "-",
       s.durationMs?.p25 ?? "-",
       s.durationMs?.p75 ?? "-",

@@ -259,6 +259,28 @@ test("the CI table shows event totals and distinguishes zero activity from gaps"
   assert.equal(github.log.length, requests);
 });
 
+test("the CI table rounds 23 of 80 to 28.8% while CSV keeps both exact ratios", async () => {
+  const createdAt = new Date(Date.now() - 86_400_000).toISOString();
+  github.repos[0]!.runs = Array.from({ length: 80 }, (_, i) => ({
+    id: i + 1,
+    created_at: createdAt,
+    head_branch: "topic",
+    conclusion: i < 23 ? "success" : "failure",
+    run_attempt: i < 23 ? 2 : 1,
+  }));
+  const collected = await cli(["collect", "--areas=runs", "--repo=me/app"]);
+  assert.equal(collected.code, 0, collected.err);
+  const requests = github.log.length;
+  const args = ["report", "ci", "--by=repo"];
+  const table = await cli(args);
+  assert.equal(table.code, 0, table.err);
+  assert.match(table.out, /^me\/app\t80\t23\t57\t0\t0\t23\t28\.8%\t28\.8%\t/m);
+  const csv = await cli([...args, "--csv"]);
+  assert.equal(csv.code, 0, csv.err);
+  assert.match(csv.out, /^total,.*,80,23,57,0,0,23,0\.2875,0\.2875,/m);
+  assert.equal(github.log.length, requests);
+});
+
 test("the CI table ages each red streak from its first failure, including before the chart", async (t) => {
   const first = "2026-03-01T01:30:00+01:00";
   github.repos[0]!.runs = [

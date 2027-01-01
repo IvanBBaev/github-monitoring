@@ -18,6 +18,8 @@ export async function collectRepos(
   })) {
     checkActive();
     for (const repo of page) {
+      // SQLite would coerce a numeric string to an existing ID or assign a new ID to null.
+      if (!Number.isSafeInteger(repo.id) || repo.id <= 0) throw new Error("Invalid repository ID.");
       // When entries move between pages, an overlap can hide a repository that is still present.
       const name = repo.full_name.toLowerCase();
       if (ids.has(repo.id) || names.has(name)) {
@@ -32,7 +34,6 @@ export async function collectRepos(
   store.transaction(() => {
     checkActive();
     for (const repo of listed) {
-      creationDates?.set(repo.id, repo.created_at);
       store.upsertRepo(
         {
           id: repo.id,
@@ -55,6 +56,11 @@ export async function collectRepos(
     const tracked = new Set(store.listRepos().flatMap((repo) => (repo.tracked ? [repo.id] : [])));
     for (const repo of listed) {
       if (!tracked.has(repo.id)) continue;
+      for (const field of ["stargazers_count", "forks_count", "open_issues_count", "size"] as const) {
+        if (!Number.isSafeInteger(repo[field]) || repo[field] < 0) {
+          throw new Error(`Invalid repository snapshot field ${field}.`);
+        }
+      }
       store.putSnapshot(repo.id, stamp.slice(0, 10), {
         stars: repo.stargazers_count,
         forks: repo.forks_count,
@@ -63,4 +69,7 @@ export async function collectRepos(
       });
     }
   });
+  if (creationDates) {
+    for (const repo of listed) creationDates.set(repo.id, repo.created_at);
+  }
 }

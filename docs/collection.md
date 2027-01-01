@@ -82,13 +82,14 @@ where `owner` is a random id of the process.
   upsert each repository with `seen_at` set to the collection start. Set `gone = 0` for the
   IDs in the complete listing and `gone = 1` for all others, even if two collections have
   the same start time. A partly read list must never mark repositories as gone.
-- A repeated repository ID or case-insensitive full name in one listing signals a
+- Repository IDs must be positive safe integers. A repeated ID or case-insensitive full name signals a
   possible overlap between pages. Stop before replacing any metadata or snapshots.
   The next collection can retry the listing.
 - A new repository gets `tracked` = `meta.track_new` (default 1). An existing row keeps its
   value.
 - Write one `repo_snapshots` row for today for every **tracked** repository from the same
-  response (no extra request).
+  response (no extra request). Stars, forks, open issues and size must be nonnegative safe
+  integers. Invalid IDs or counts leave the last complete listing and its snapshots intact.
 - A renamed repository keeps its id, so its history stays attached; only `full_name` changes.
 
 ### Traffic (M1)

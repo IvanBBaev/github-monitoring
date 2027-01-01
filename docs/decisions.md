@@ -85,9 +85,10 @@ record it here.
 
 ### D9 — One account per store (2026-12-30)
 
-The store records the login and host of the account that filled it and refuses a collection
-by a different account. Reason: mixing two accounts' views of the same repositories would
-corrupt permissions and traffic data. Several accounts are a later feature (Q4).
+The store identifies its account by numeric ID and host. A renamed login is accepted.
+If the account response lacks a valid ID or login, collection stops before binding the
+store or refreshing its repository list. Mixing accounts would corrupt permissions and
+traffic data. Several accounts are a later feature (Q4).
 
 ### D10 — Order of delivery (2026-12-30)
 

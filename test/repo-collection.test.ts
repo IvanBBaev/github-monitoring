@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { collect } from "../src/core/collect/collect.js";
 import { collectRepos } from "../src/core/collect/repos.js";
 import { GitHubClient } from "../src/core/github/client.js";
 import type { ApiRepo } from "../src/core/github/types.js";
@@ -31,6 +32,48 @@ function refresh(store: Store, rows: unknown[], dates?: Map<number, string>) {
   });
   return collectRepos(client, store, "2026-12-30T12:00:00Z", () => {}, dates);
 }
+
+test("an incomplete account cannot bind the store or hide repositories before a valid retry", async (t) => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const discover = (account: unknown, repos: ApiRepo[]) => {
+    const responses = [account, repos];
+    const client = new GitHubClient({
+      token: "<unused>",
+      fetch: () => Promise.resolve(new Response(JSON.stringify(responses.shift()))),
+    });
+    return collect(client, store, { source: "cli", areas: [], now: () => new Date("2026-12-30T12:00:00Z") });
+  };
+  for (const id of [undefined, null, "1", 0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    const result = await discover({ id, login: "me" }, [app]);
+    assert.equal(result.errors[0]?.area, "account");
+    assert.match(result.errors[0].message, /Invalid account ID/);
+    assert.equal(result.requests, 1);
+    assert.equal(store.getMeta("account_id"), undefined);
+    assert.equal(store.getMeta("account_host"), undefined);
+    assert.equal(store.getMeta("account_login"), undefined);
+    assert.equal(store.counts().repos, 0);
+  }
+  assert.deepEqual((await discover({ id: 1, login: "me" }, [app])).errors, []);
+  const before = store.listRepos();
+  for (const account of [
+    null,
+    { id: "1", login: "replacement" },
+    ...[undefined, null, 1, "", "me ", "a\tb", "me\x7f"].map((login) => ({ id: 1, login })),
+  ]) {
+    const result = await discover(account, []);
+    assert.equal(result.errors[0]?.area, "account");
+    assert.equal(result.requests, 1);
+    assert.equal(store.getMeta("account_login"), "me");
+    assert.deepEqual(store.listRepos(), before);
+  }
+  const next = { ...app, id: 2, full_name: "team/new" };
+  const result = await discover({ id: 1, login: "me-renamed" }, [app, next]);
+  assert.deepEqual(result.errors, []);
+  assert.equal(result.tracked, 2);
+  assert.equal(store.getMeta("account_login"), "me-renamed");
+  assert.equal(store.counts().snapshots, 2);
+});
 
 test("a malformed repository ID cannot replace a known repository or hide another one", async (t) => {
   const store = new Store(":memory:");

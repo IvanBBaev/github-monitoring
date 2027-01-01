@@ -1,6 +1,7 @@
 import type { GitHubClient } from "../github/client.js";
 import type { ApiRun } from "../github/types.js";
 import type { RepoRow, RunInput, Store } from "../store/store.js";
+import { utcDay } from "./utc-day.js";
 
 const DAY = 86_400_000;
 
@@ -51,6 +52,14 @@ export function toRow(repoId: number, run: ApiRun): RunInput {
     ["run_attempt", attempt],
   ] as const) {
     if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`Invalid workflow run field ${field}.`);
+  }
+  // Creation time bounds the page walk. Update time orders observations within an attempt.
+  for (const field of ["created_at", "updated_at"] as const) {
+    if (!utcDay(run[field])) throw new Error(`Invalid workflow run field ${field}.`);
+  }
+  // A higher attempt wins even if its update predates the original run.
+  if (Date.parse(run.updated_at) < Date.parse(run.created_at)) {
+    throw new Error("Invalid workflow run field updated_at. Update precedes creation.");
   }
   return {
     id: run.id,

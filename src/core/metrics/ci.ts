@@ -16,8 +16,24 @@ function runTime(value: string): number {
   return utcDay(value) === undefined ? NaN : instantMillis(value);
 }
 
+// The timestamps have already been validated. Subtract their fractional
+// tails as decimal digits so crossing a millisecond boundary does not add
+// a full millisecond. Ordinary GitHub timestamps have no such tail.
+function interval(whole: number, start: string, end: string) {
+  const from = /\.\d{3}(\d+)/.exec(start)?.[1] ?? "";
+  const to = /\.\d{3}(\d+)/.exec(end)?.[1] ?? "";
+  let fraction = "";
+  let borrow = 0;
+  for (let i = Math.max(from.length, to.length) - 1; i >= 0; i--) {
+    const digit = Number(to[i] ?? 0) - Number(from[i] ?? 0) - borrow;
+    borrow = digit < 0 ? 1 : 0;
+    fraction = String(digit + 10 * borrow) + fraction;
+  }
+  return { ms: whole - borrow, fraction };
+}
+
 function durations(rows: Point[], cutoff: number) {
-  const ms: number[] = [];
+  const samples: ReturnType<typeof interval>[] = [];
   for (const { run, timestamp } of rows) {
     if (!run.runStartedAt) continue;
     const start = runTime(run.runStartedAt);
@@ -28,18 +44,27 @@ function durations(rows: Point[], cutoff: number) {
     if (timestamp === start && compareInstants(run.createdAt, run.runStartedAt) > 0) continue;
     if (start === end && compareInstants(run.runStartedAt, run.updatedAt) > 0) continue;
     if (end === cutoff && compareInstants(run.updatedAt, new Date(cutoff).toISOString()) > 0) continue;
-    ms.push(end - start);
+    samples.push(interval(end - start, run.runStartedAt, run.updatedAt));
   }
-  if (ms.length < 10) return null;
-  ms.sort((a, b) => a - b);
+  if (samples.length < 10) return null;
+  samples.sort((a, b) => a.ms - b.ms || (a.fraction < b.fraction ? -1 : a.fraction > b.fraction ? 1 : 0));
   // Keep the rank in hundredths. At P95, 9 * 0.95 lands just below 8.55
   // and can round an exact half millisecond down.
   const quantile = (percent: number) => {
-    const rank = (ms.length - 1) * percent;
-    const left = ms[Math.floor(rank / 100)]!;
-    const right = ms[Math.ceil(rank / 100)]!;
-    const offset = BigInt(right - left) * BigInt(rank % 100);
-    return left + Number((offset + 50n) / 100n);
+    const rank = (samples.length - 1) * percent;
+    const left = samples[Math.floor(rank / 100)]!;
+    const right = samples[Math.ceil(rank / 100)]!;
+    const weight = rank % 100;
+    // Carry whole hundredths from the weighted tails. Only that carry
+    // can move the result across the half-millisecond rounding boundary.
+    let carry = 0;
+    for (let i = Math.max(left.fraction.length, right.fraction.length) - 1; i >= 0; i--) {
+      const a = Number(left.fraction[i] ?? 0);
+      const b = Number(right.fraction[i] ?? 0);
+      carry = Math.floor(((100 - weight) * a + weight * b + carry) / 10);
+    }
+    const offset = BigInt(right.ms - left.ms) * BigInt(weight) + BigInt(carry);
+    return left.ms + Number((offset + 50n) / 100n);
   };
   return { p25: quantile(25), median: quantile(50), p75: quantile(75), p95: quantile(95) };
 }

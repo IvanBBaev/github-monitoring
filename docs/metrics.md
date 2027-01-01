@@ -43,6 +43,10 @@ includes runs created after its clock.
 "Runs for a failing default branch" is the number that drives the status bar item and the
 notification.
 
+CI duration percentiles preserve fractional milliseconds when subtracting the
+timestamps and interpolating between samples. Only the resulting percentile
+is rounded to the nearest millisecond, with exact halves rounded up.
+
 The CI table shows the elapsed time since the first recorded failure after the last
 success, even when that failure predates the chart range. It rounds down to whole
 seconds, minutes, hours or days and keeps the original timestamps alongside the age.

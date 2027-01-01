@@ -200,6 +200,40 @@ test("duration percentiles round exact half milliseconds up in totals and daily 
   assert.deepEqual(group.buckets.at(-2)?.stats?.durationMs, expected);
 });
 
+test("duration percentiles subtract fractional endpoints before rounding", () => {
+  for (const [start, end, ms] of [
+    ["0009", "0011", 0],
+    ["0001", "0009", 1],
+  ] as const) {
+    const rows = Array.from({ length: 10 }, (_, i) =>
+      run(i, {
+        runStartedAt: `2026-12-29T11:00:00.${start}+01:00`,
+        updatedAt: `2026-12-29T10:00:00.${end}Z`,
+      }),
+    );
+    const group = ciReport(rows, [repo], "14d", "workflow", now).groups[0]!;
+    const expected = { p25: ms, median: ms, p75: ms, p95: ms };
+    assert.deepEqual(group.totals.durationMs, expected);
+    assert.deepEqual(group.buckets.at(-2)?.stats?.durationMs, expected);
+  }
+});
+
+test("fractional samples keep an exact half distinct from a median just below it", () => {
+  // Five 0.2 ms samples and five at or just below 0.8 ms. Rounding
+  // individual samples first would produce the same median in both cases.
+  for (const [tail, median] of [
+    ["0008", 1],
+    ["0007999999999999999999999", 0],
+  ] as const) {
+    const rows = Array.from({ length: 10 }, (_, i) =>
+      run(i, { updatedAt: `2026-12-29T10:00:00.${i % 2 ? tail : "0002"}Z` }),
+    );
+    const group = ciReport(rows, [repo], "14d", "workflow", now).groups[0]!;
+    assert.deepEqual(group.totals.durationMs, { p25: 0, median, p75: 1, p95: 1 });
+    assert.deepEqual(group.buckets.at(-2)?.stats?.durationMs, group.totals.durationMs);
+  }
+});
+
 test("impossible interval dates leave the completed count intact but cannot unlock percentiles", () => {
   const rows = Array.from({ length: 9 }, (_, i) => run(i));
   rows.push(

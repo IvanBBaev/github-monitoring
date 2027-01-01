@@ -663,6 +663,39 @@ function runHistory(count: number, day = 1): FakeRun[] {
 
 const firstPass = { areas: ["runs"], now: () => new Date("2026-12-23T23:59:00Z") };
 
+test("a daily refresh stops at equivalent run times but follows a fractional correction", async () => {
+  const runs = runHistory(101);
+  const recent = runs[100]!;
+  assert.deepEqual((await run(firstPass)).errors, []);
+  const times = () => store.query("SELECT updated_at, run_started_at FROM workflow_runs WHERE id = 1100");
+  const original = times();
+  assert.deepEqual(original, [{ updated_at: recent.created_at, run_started_at: recent.created_at }]);
+
+  const refresh = async (pages: number) => {
+    github.log = [];
+    assert.deepEqual((await run({ areas: ["runs"], now: () => new Date("2026-12-24T12:00Z") })).errors, []);
+    assert.equal(github.requestsTo("/actions/runs"), pages);
+  };
+  const equivalent = "2026-12-01T02:40:00.0000+01:00";
+  recent.updated_at = equivalent;
+  await refresh(1);
+  assert.deepEqual(times(), original);
+  recent.updated_at = recent.created_at;
+  recent.run_started_at = equivalent;
+  await refresh(1);
+  assert.deepEqual(times(), original);
+  recent.run_started_at = null;
+  await refresh(1);
+  assert.deepEqual(times(), original);
+
+  recent.updated_at = "2026-12-01T01:40:00.0001Z";
+  await refresh(2);
+  assert.deepEqual(times(), [{ updated_at: recent.updated_at, run_started_at: recent.created_at }]);
+  recent.run_started_at = recent.updated_at;
+  await refresh(2);
+  assert.deepEqual(times(), [{ updated_at: recent.updated_at, run_started_at: recent.updated_at }]);
+});
+
 test("the seventh UTC day finds a late re-run on the oldest included day", async () => {
   const runs = runHistory(101);
   await run(firstPass);

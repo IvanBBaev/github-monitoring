@@ -457,8 +457,10 @@ export class Store implements HttpCache {
       stored["name"] === run.name &&
       stored["html_url"] === run.htmlUrl &&
       stored["conclusion"] === run.conclusion &&
-      stored["updated_at"] === run.updatedAt &&
-      (run.runStartedAt === null || stored["run_started_at"] === run.runStartedAt) &&
+      compareInstants(String(stored["updated_at"]), run.updatedAt) === 0 &&
+      (run.runStartedAt === null ||
+        (typeof stored["run_started_at"] === "string" &&
+          compareInstants(stored["run_started_at"], run.runStartedAt) === 0)) &&
       stored["run_attempt"] === run.runAttempt
     );
   }

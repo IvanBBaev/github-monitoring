@@ -13,6 +13,7 @@ export interface FakeRun {
   conclusion?: string | null;
   run_attempt?: number;
   created_at: string;
+  run_started_at?: string | null;
   updated_at?: string;
 }
 

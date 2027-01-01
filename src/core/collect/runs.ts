@@ -86,9 +86,18 @@ export function toRow(repoId: number, run: ApiRun): RunInput {
   for (const field of ["created_at", "updated_at"] as const) {
     if (!utcDay(run[field])) throw new Error(`Invalid workflow run field ${field}.`);
   }
-  // A higher attempt wins even if its update predates the original run.
-  if (Date.parse(run.updated_at) < Date.parse(run.created_at)) {
+  const created = Date.parse(run.created_at);
+  const updated = Date.parse(run.updated_at);
+  if (updated < created) {
     throw new Error("Invalid workflow run field updated_at. Update precedes creation.");
+  }
+  const started = run.run_started_at;
+  if (
+    started !== undefined &&
+    started !== null &&
+    (!utcDay(started) || Date.parse(started) < created || Date.parse(started) > updated)
+  ) {
+    throw new Error("Invalid workflow run field run_started_at.");
   }
   return {
     id: run.id,

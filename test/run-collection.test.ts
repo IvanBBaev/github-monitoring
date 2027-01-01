@@ -25,6 +25,101 @@ async function setup(t: TestContext) {
   return { github, store, runs, refresh };
 }
 
+test("a late start time repairs an unchanged run without leaking across attempts", async (t) => {
+  const { store, runs, refresh } = await setup(t);
+  const run = runs[0]!;
+  const start = () => store.completedRuns([1])[0]!.runStartedAt;
+  run.updated_at = "2026-12-20T08:13:00Z";
+  run.run_started_at = null;
+  assert.deepEqual((await refresh("2026-12-23")).errors, []);
+  assert.equal(start(), null);
+
+  const actual = "2026-12-20T08:10:00Z";
+  run.run_started_at = actual;
+  assert.deepEqual((await refresh("2026-12-24")).errors, []);
+  assert.equal(start(), actual);
+  run.run_started_at = "2026-02-29T08:10:00Z";
+  assert.match((await refresh("2026-12-25")).errors[0]!.message, /run_started_at/);
+  assert.equal(start(), actual);
+
+  run.run_started_at = null;
+  run.updated_at = "2026-12-20T08:14:00Z";
+  assert.deepEqual((await refresh("2026-12-26")).errors, []);
+  assert.equal(start(), actual);
+  run.run_attempt = 2;
+  assert.deepEqual((await refresh("2026-12-27")).errors, []);
+  assert.equal(start(), null);
+  run.run_started_at = "2026-12-20T08:13:30Z";
+  assert.deepEqual((await refresh("2026-12-28", true)).errors, []);
+  assert.equal(start(), run.run_started_at);
+});
+
+for (const backfill of [false, true]) {
+  test(`${backfill ? "backfill" : "refresh"} keeps a tied start without reopening a completed run`, async (t) => {
+    const { github, store, runs, refresh } = await setup(t);
+    const actual = "2026-12-20T08:10:00Z";
+    const finished = {
+      ...runs[0]!,
+      run_attempt: 2,
+      run_started_at: null,
+      updated_at: "2026-12-20T08:13:00Z",
+    };
+    const active = {
+      ...finished,
+      status: "in_progress",
+      conclusion: null,
+      run_started_at: actual,
+      updated_at: "2026-12-20T09:13:00+01:00",
+    };
+    github.repos[0]!.runWindows = {
+      [backfill ? "2026-12-01..2026-12-30" : ""]: {
+        total: 5,
+        runs: [
+          finished,
+          active,
+          { ...active, id: 9 },
+          { ...finished, id: 9 },
+          { ...finished, id: 10 },
+          { ...active, id: 10, run_attempt: 1 },
+          { ...finished, id: 11 },
+          { ...active, id: 11, updated_at: "2026-12-20T08:12:59Z" },
+          { ...finished, id: 12, run_started_at: "2026-12-20T08:12:00Z" },
+          { ...active, id: 12 },
+        ],
+      },
+    };
+    assert.deepEqual((await refresh("2026-12-30", backfill)).errors, []);
+    assert.deepEqual(
+      store.completedRuns([1]).map((row) => [row.id, row.runAttempt, row.conclusion, row.runStartedAt]),
+      [
+        [8, 2, "failure", actual],
+        [9, 2, "failure", actual],
+        [10, 2, "failure", null],
+        [11, 2, "failure", null],
+        [12, 2, "failure", "2026-12-20T08:12:00Z"],
+      ],
+    );
+  });
+}
+
+test("an impossible start cannot replace a known duration or advance a checkpoint", async (t) => {
+  const { store, runs, refresh } = await setup(t);
+  const run = runs[0]!;
+  run.updated_at = "2026-12-20T08:13:00Z";
+  run.run_started_at = "2026-12-20T09:10:00+01:00";
+  assert.deepEqual((await refresh("2026-12-23")).errors, []);
+  const before = store.completedRuns([1]);
+  for (const invalid of ["2026-12-20T08:59:59+01:00", "2026-12-20T08:13:00.001Z"]) {
+    run.run_started_at = invalid;
+    for (const backfill of [false, true]) {
+      assert.match((await refresh("2026-12-30", backfill)).errors[0]!.message, /run_started_at/);
+      assert.deepEqual(store.completedRuns([1]), before);
+      assert.equal(store.getMeta("runs.deep.1"), "2026-12-23");
+      assert.equal(store.getMeta("backfill.runs.1"), undefined);
+    }
+  }
+});
+
 test("a run cannot move to another workflow during refresh or backfill", async (t) => {
   const { store, runs, refresh } = await setup(t);
   assert.deepEqual((await refresh("2026-12-23")).errors, []);

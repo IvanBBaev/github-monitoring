@@ -434,7 +434,7 @@ export class Store implements HttpCache {
   hasRun(run: RunInput): boolean {
     const stored = this.#db
       .prepare(
-        `SELECT status, conclusion, updated_at, run_attempt FROM workflow_runs
+        `SELECT status, conclusion, updated_at, run_attempt, run_started_at FROM workflow_runs
          WHERE id = ? AND repo_id = ? AND workflow_id = ? AND head_sha = ? COLLATE NOCASE
            AND (created_at = ? OR julianday(created_at) = julianday(?))`,
       )
@@ -444,6 +444,7 @@ export class Store implements HttpCache {
       stored["status"] === run.status &&
       stored["conclusion"] === run.conclusion &&
       stored["updated_at"] === run.updatedAt &&
+      (run.runStartedAt === null || stored["run_started_at"] === run.runStartedAt) &&
       stored["run_attempt"] === run.runAttempt
     );
   }
@@ -461,7 +462,9 @@ export class Store implements HttpCache {
            name = excluded.name,
            head_branch = excluded.head_branch, event = excluded.event,
            status = excluded.status, conclusion = excluded.conclusion, run_attempt = excluded.run_attempt,
-           run_started_at = excluded.run_started_at,
+           run_started_at = CASE WHEN excluded.run_attempt = run_attempt
+                                 THEN COALESCE(excluded.run_started_at, run_started_at)
+                                 ELSE excluded.run_started_at END,
            updated_at = excluded.updated_at, html_url = excluded.html_url
          WHERE repo_id = excluded.repo_id AND workflow_id = excluded.workflow_id
            AND head_sha = excluded.head_sha COLLATE NOCASE
@@ -509,6 +512,17 @@ export class Store implements HttpCache {
       }
       if (owner && !owner["same_revision"]) {
         throw new Error("Workflow run revision changed. Retry collection.");
+      }
+      // Overlapping pages can show active and completed states at the same
+      // instant. Only fill the missing start, never reopen the completed run.
+      if (run.runStartedAt !== null && run.status !== "completed") {
+        this.#db
+          .prepare(
+            `UPDATE workflow_runs SET run_started_at = ?
+             WHERE id = ? AND run_attempt = ? AND status = 'completed' AND run_started_at IS NULL
+               AND julianday(updated_at) = julianday(?)`,
+          )
+          .run(run.runStartedAt, run.id, run.runAttempt, run.updatedAt);
       }
     }
   }

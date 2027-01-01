@@ -151,6 +151,7 @@ function writeTable(io: Io, report: Report, now: Date) {
     io.out(columns.join("\t"));
   }
   if (report.groups.length) writeActivity(io, report.groups, utf8);
+  if (utf8) writeDurationTrends(io, report.groups);
   io.out(`Red on default branches: ${report.red.length}`);
   for (const red of report.red) {
     const age = elapsedTime(Math.floor((now.getTime() - Date.parse(red.since)) / 1000));
@@ -173,6 +174,26 @@ function writeActivity(io: Io, groups: Group[], utf8: boolean) {
         columns.push(sparkline(values));
       }
       io.out(columns.join("\t"));
+    }
+  }
+}
+
+function writeDurationTrends(io: Io, groups: Group[]) {
+  let heading = false;
+  for (const group of groups) {
+    const samples = group.buckets.map(({ stats }) => stats?.durationMs ?? null);
+    if (!samples.some((sample) => sample !== null)) continue;
+    if (!heading) {
+      io.out("Run durations (one scale per group, · means 0 ms, blank means fewer than 10 valid intervals)");
+      io.out("Group\tPeak P95 ms\tPercentile\tDuration trend");
+      heading = true;
+    }
+    // Keep the distance between the median and the tail visible on the same scale.
+    const peak = samples.reduce((max, sample) => Math.max(max, sample?.p95 ?? 0), 0);
+    for (const key of ["p25", "median", "p75", "p95"] as const) {
+      const label = key === "median" ? "Median" : key.toUpperCase();
+      const values = samples.map((sample) => sample?.[key] ?? null);
+      io.out([plain(group.label), peak, label, sparkline(values, peak)].join("\t"));
     }
   }
 }
@@ -238,8 +259,8 @@ function writeCsv(io: Io, report: Report) {
   for (const red of report.red) row({ kind: "red", ...red });
 }
 
-function sparkline(values: (number | null)[]): string {
-  const peak = values.reduce<number>((max, value) => Math.max(max, value ?? 0), 1);
+function sparkline(values: (number | null)[], scale?: number): string {
+  const peak = scale ?? values.reduce<number>((max, value) => Math.max(max, value ?? 0), 1);
   return values
     .map((value) => {
       if (value === null) return " ";

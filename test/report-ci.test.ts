@@ -223,6 +223,53 @@ test("explicit names match once regardless of case, including an untracked repos
   assert.doesNotMatch(active.out, /me\/other/);
 });
 
+test("duration trends share one scale per group and separate zeros from short samples", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-03-16T12:00:00Z") });
+  const rows: RunInput[] = [];
+  for (let i = 1; i <= 10; i++) {
+    const zero = run(i, 4);
+    rows.push({ ...zero, updatedAt: zero.createdAt });
+    // Ten completions but only nine valid intervals, followed by a day without any runs.
+    rows.push(run(10 + i, 3, i === 1 ? { runStartedAt: null } : {}));
+    const timed = run(20 + i, 1);
+    rows.push({ ...timed, updatedAt: new Date(Date.parse(timed.createdAt) + i * 1000).toISOString() });
+    rows.push(run(30 + i, 1, { workflowId: 20, name: "Test\nCI" }));
+    rows.push({ ...zero, id: 40 + i, workflowId: 30, updatedAt: zero.createdAt });
+  }
+  seed(...rows);
+  const args = ["report", "ci", "--range=14d"];
+  const table = await cli(...args);
+  assert.equal(table.code, 0, table.err);
+  assert.match(table.out, /Group\tPeak P95 ms\tPercentile\tDuration trend/);
+  const lines = table.out.split("\n").filter((line) => line.startsWith("me/App / Build (10)\t9550\t"));
+  assert.deepEqual(lines, [
+    "me/App / Build (10)\t9550\tP25\t         ·  ▃ ",
+    "me/App / Build (10)\t9550\tMedian\t         ·  ▅ ",
+    "me/App / Build (10)\t9550\tP75\t         ·  ▇ ",
+    "me/App / Build (10)\t9550\tP95\t         ·  █ ",
+  ]);
+  assert.match(table.out, /^me\/App \/ Test CI \(20\)\t1200\tMedian\t {12}█ $/m);
+  assert.match(table.out, /^me\/App \/ Build \(30\)\t0\tMedian\t {9}· {4}$/m);
+
+  const ascii: string[] = [];
+  const code = await main(args, {
+    env: { GITHUB_MONITORING_DB: db, PATH: "", LANG: "C" },
+    out: (line) => ascii.push(line),
+    err: (message) => assert.fail(message),
+  });
+  assert.equal(code, 0);
+  assert.match(ascii.join("\n"), /Median ms/);
+  assert.doesNotMatch(ascii.join("\n"), /Duration trend|█|·/);
+});
+
+test("a report-wide duration sample does not fill sparse daily buckets", async () => {
+  seed(...Array.from({ length: 10 }, (_, i) => run(i + 1, i + 1)));
+  const table = await cli("report", "ci", "--range=14d");
+  assert.equal(table.code, 0, table.err);
+  assert.match(table.out, /\t1200\t1200\t1200\t1200\t/);
+  assert.doesNotMatch(table.out, /Duration trend/);
+});
+
 test("CSV preserves gaps, quotes labels and makes formula-like workflow names literal", async () => {
   const name = '=A,"quoted"';
   const failed = run(1, 1, { name, conclusion: "timed_out" });

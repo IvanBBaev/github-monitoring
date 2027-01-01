@@ -154,6 +154,13 @@ Invalid start or update dates exclude a run from duration statistics only.
 Duration percentiles require ten intervals that start at or after run creation and
 end at or before the report time. A later retry stays in the run's creation bucket.
 
+On UTF-8 terminals, CI duration trends show P25, median, P75 and P95 for each
+group with at least one qualifying bucket. The four lines share a scale from
+zero to the group's highest bucket P95 in milliseconds. A dot (·) marks zero
+milliseconds. A blank marks fewer than ten valid intervals, including a bucket
+without runs. The totals can still show percentiles when no bucket qualifies.
+Use JSON or CSV for the exact values per bucket.
+
 The CI table shows the number of completed runs for each event seen in a group.
 UTF-8 terminals also show an activity trend for each event, scaled to its own peak.
 A dot (·) marks a bucket with other completed runs but none for that event.

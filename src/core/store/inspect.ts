@@ -1,13 +1,17 @@
 import { exportFields, exportTables } from "./export.js";
 import { MIGRATIONS } from "./migrations.js";
 
-// ON CONFLICT needs a matching key. INSERT OR REPLACE silently appends without one.
-const upsertKeys = new Map<string, string[]>([
+// Upserts need a matching key. Replacing a whole list also relies on its key
+// to reject duplicate entries before they can inflate the reports.
+const requiredKeys = new Map<string, string[]>([
   ["meta", ["key"]],
   ["http_cache", ["url"]],
   ["repos", ["id"]],
   ["repo_snapshots", ["repo_id", "day"]],
   ["traffic_daily", ["repo_id", "day"]],
+  ["traffic_referrers", ["repo_id", "day", "referrer"]],
+  ["traffic_paths", ["repo_id", "day", "path"]],
+  ["workflows", ["id"]],
   ["workflow_runs", ["id"]],
 ]);
 
@@ -78,7 +82,7 @@ export function inspectStore(path: string): StoreInspection {
             return { schema, expected, fix };
           }
         }
-        const key = upsertKeys.get(table);
+        const key = requiredKeys.get(table);
         if (!key) continue;
         // An INTEGER PRIMARY KEY can alias the rowid and have no separate index.
         const matches = (cols: unknown[]) => cols.length === key.length && key.every((k) => cols.includes(k));

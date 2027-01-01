@@ -121,19 +121,26 @@ test("doctor finds missing columns before accepting a store or recommending migr
   }
 });
 
-test("doctor catches copied tables that lost the key required for repeat writes", async () => {
+function copyWithoutKeys(db: DatabaseSync, table: string) {
+  db.exec(`ALTER TABLE ${table} RENAME TO original`);
+  db.exec(`CREATE TABLE ${table} AS SELECT * FROM original`);
+  db.exec("DROP TABLE original");
+}
+
+test("doctor catches copied tables that lost a key for upserts or replacement lists", async () => {
   for (const [version, table, key] of [
     [1, "repo_snapshots", "repo_id, day"],
+    [1, "traffic_referrers", "repo_id, day, referrer"],
+    [MIGRATIONS.length, "traffic_paths", "repo_id, day, path"],
     [MIGRATIONS.length, "traffic_daily", "repo_id, day"],
+    [MIGRATIONS.length, "workflows", "id"],
     [MIGRATIONS.length, "workflow_runs", "id"],
   ] as const) {
     const path = join(directory, `copied-${table}.db`);
     const db = new DatabaseSync(path);
     for (const sql of MIGRATIONS.slice(0, version)) db.exec(sql);
     db.exec(`PRAGMA user_version = ${version}`);
-    db.exec(`ALTER TABLE ${table} RENAME TO original`);
-    db.exec(`CREATE TABLE ${table} AS SELECT * FROM original`);
-    db.exec("DROP TABLE original");
+    copyWithoutKeys(db, table);
     db.exec(`CREATE UNIQUE INDEX partial_key ON ${table} (${key}) WHERE repo_id = 1`);
     db.exec(`CREATE INDEX ordinary_key ON ${table} (${key})`);
     db.exec(`CREATE UNIQUE INDEX wrong_key ON ${table} (repo_id)`);
@@ -145,6 +152,42 @@ test("doctor catches copied tables that lost the key required for repeat writes"
     assert.doesNotMatch(result.out, /partial_key|ordinary_key|wrong_key|run status to migrate/);
     assert.deepEqual(readFileSync(path), bytes);
   }
+});
+
+test("doctor identifies a lost workflow key without printing or modifying duplicate rows", async () => {
+  const path = join(directory, "duplicate-workflows.db");
+  new Store(path).close();
+  const db = new DatabaseSync(path);
+  copyWithoutKeys(db, "workflows");
+  db.exec("INSERT INTO workflows VALUES (7, 1, 'synthetic-name', 'file.yml', 'active')");
+  db.exec("INSERT INTO workflows SELECT * FROM workflows");
+  db.close();
+  const bytes = readFileSync(path);
+  const result = await doctor(path);
+  assert.equal(result.code, 1);
+  assert.match(result.err, /Missing unique key on workflows \(id\)/);
+  assert.doesNotMatch(result.out + result.err, /synthetic-name|file\.yml/);
+  assert.deepEqual(readFileSync(path), bytes);
+});
+
+test("doctor accepts restored workflow and ranking keys in full unique indexes", async () => {
+  const path = join(directory, "restored-lists.db");
+  new Store(path).close();
+  const db = new DatabaseSync(path);
+  for (const [table, key] of [
+    ["workflows", "id"],
+    ["traffic_referrers", "referrer, repo_id, day"],
+    ["traffic_paths", "day, path, repo_id"],
+  ] as const) {
+    copyWithoutKeys(db, table);
+    db.exec(`CREATE UNIQUE INDEX restored_${table} ON ${table} (${key})`);
+  }
+  db.close();
+  const bytes = readFileSync(path);
+  const result = await doctor(path, "--json");
+  assert.equal(result.code, 0, result.out);
+  assert.equal((JSON.parse(result.out) as { ok: boolean }).ok, true);
+  assert.deepEqual(readFileSync(path), bytes);
 });
 
 test("doctor checks that a restored collection ID still follows the inserted rowid", async () => {
@@ -177,9 +220,7 @@ test("doctor accepts an equivalent full unique index after a restore", async () 
   const path = join(directory, "indexed.db");
   new Store(path).close();
   const db = new DatabaseSync(path);
-  db.exec("ALTER TABLE traffic_daily RENAME TO original");
-  db.exec("CREATE TABLE traffic_daily AS SELECT * FROM original");
-  db.exec("DROP TABLE original");
+  copyWithoutKeys(db, "traffic_daily");
   db.exec("CREATE UNIQUE INDEX restored_key ON traffic_daily (day, repo_id)");
   db.close();
   const result = await doctor(path);

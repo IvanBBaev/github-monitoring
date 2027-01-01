@@ -36,10 +36,12 @@ node dist/cli.js repos untrack owner/name
 `node dist/cli.js --help` lists every option and exit code.
 
 `doctor` checks the Node version, SQLite schema version, required tables, columns and
-unique keys used for upserts offline. A table restored without its key can reject the
-next collection or accumulate duplicate rows. The collection journal also needs an
-integer primary key that matches the inserted row ID so each run can record its outcome.
-It opens the selected store read-only and never creates a missing database or runs migrations.
+unique keys offline. A table restored without its key can reject the next collection or
+accumulate duplicates. Duplicate workflow IDs can make a CI report count the same run
+twice. The check also covers the keys for daily referrer and page rankings.
+The collection journal needs an integer primary key that matches the inserted row ID
+so each run can record its outcome.
+`doctor` opens the selected store read-only and never creates a missing database or runs migrations.
 Use `doctor --db path/to/data.db --json` for structured diagnostics. Exit code 1 means a local
 check failed. Token, account, permission and rate-limit checks are still planned.
 

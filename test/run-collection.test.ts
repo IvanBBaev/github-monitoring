@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { collect } from "../src/core/collect/collect.js";
 import { GitHubClient } from "../src/core/github/client.js";
+import { ciReport } from "../src/core/metrics/ci.js";
+import { overviewRows } from "../src/core/store/overview.js";
 import { Store } from "../src/core/store/store.js";
 import { FakeGitHub, type FakeRun } from "./fake-github/server.js";
 
@@ -22,6 +24,51 @@ async function setup(t: TestContext) {
     });
   return { store, runs, refresh };
 }
+
+test("malformed retry states cannot clear a known failure in CI or overview", async (t) => {
+  const { store, runs, refresh } = await setup(t);
+  assert.deepEqual((await refresh("2026-12-23")).errors, []);
+  const now = new Date("2026-12-30T08:00:00Z");
+  const report = () => ciReport(store.completedRuns([1]), store.listRepos(), "14d", "workflow", now);
+  const retry = { ...runs[0]!, run_attempt: 2, updated_at: "2026-12-29T09:00:00Z" };
+  for (const bad of [
+    { status: "completed " },
+    { status: "" },
+    { conclusion: "fail\ture" },
+    { conclusion: "failure\x7f" },
+    { conclusion: "" },
+    { head_branch: "main " },
+    { head_branch: "ma\tin" },
+    { head_branch: "" },
+  ]) {
+    runs[0] = { ...retry, ...bad };
+    const result = await refresh("2026-12-30");
+    assert.match(result.errors[0]!.message, /Invalid workflow run field (status|conclusion|head_branch)/);
+    assert.equal(store.getMeta("runs.deep.1"), "2026-12-23");
+    assert.equal(report().red.length, 1);
+    assert.equal(overviewRows(store, [1], null, now)[0]?.lastConclusion, "failure");
+  }
+  runs[0] = { ...retry, conclusion: "success" };
+  assert.deepEqual((await refresh("2026-12-30")).errors, []);
+  assert.equal(report().red.length, 0);
+  assert.equal(report().groups[0]?.totals.flaky, 1);
+});
+
+test("backfill retries a malformed conclusion but accepts pending runs and new outcomes", async (t) => {
+  const { store, runs, refresh } = await setup(t);
+  runs.push({ id: 9, created_at: "2026-12-28T08:00:00Z", status: "queued", conclusion: null });
+  Object.assign(runs[1]!, { head_branch: null });
+  Object.assign(runs[0]!, { conclusion: 1 });
+  const result = await refresh("2026-12-30", true);
+  assert.match(result.errors[0]!.message, /Invalid workflow run field conclusion/);
+  assert.equal(store.getMeta("backfill.runs.1"), undefined);
+  assert.equal(store.counts().runs, 0);
+  runs[0]!.conclusion = "new_outcome";
+  assert.deepEqual((await refresh("2026-12-30", true)).errors, []);
+  assert.equal(store.getMeta("backfill.runs.1"), "2026-12");
+  assert.equal(store.counts().runs, 2);
+  assert.equal(store.completedRuns([1])[0]?.conclusion, "new_outcome");
+});
 
 test("invalid retry dates preserve the known failure and keep the weekly pass due", async (t) => {
   const { store, runs, refresh } = await setup(t);

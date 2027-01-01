@@ -53,6 +53,15 @@ export function toRow(repoId: number, run: ApiRun): RunInput {
   ] as const) {
     if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`Invalid workflow run field ${field}.`);
   }
+  // CI and overview compare these tokens verbatim. Keep null and new GitHub values,
+  // but do not let malformed retries silently remove a known failure from both reports.
+  for (const field of ["status", "conclusion", "head_branch"] as const) {
+    const value = run[field];
+    if (value === null) continue;
+    if (typeof value !== "string" || !value || [...value].some((ch) => ch <= " " || ch === "\x7f")) {
+      throw new Error(`Invalid workflow run field ${field}.`);
+    }
+  }
   // Creation time bounds the page walk. Update time orders observations within an attempt.
   for (const field of ["created_at", "updated_at"] as const) {
     if (!utcDay(run[field])) throw new Error(`Invalid workflow run field ${field}.`);

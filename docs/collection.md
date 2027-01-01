@@ -128,6 +128,9 @@ where `owner` is a random id of the process.
   (below) repairs that.
 - Both collection and backfill keep the highest attempt seen for a run. Within that attempt
   an older update is ignored and a completed run cannot move back to an active state.
+- A run status, conclusion or head branch must be null or a nonempty string without ASCII
+  spaces or control characters. Keep unfamiliar values. A malformed field leaves stored runs and the
+  weekly or monthly checkpoint intact.
 - The page cap bounds the first collection of a busy repository to 1 000 runs. Older history
   comes from **backfill**.
 

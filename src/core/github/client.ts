@@ -247,9 +247,10 @@ export class GitHubClient {
     const text = await response.text();
     if (response.status === 403 || response.status === 429) {
       const retryAfter = response.headers.get("retry-after");
-      if (response.headers.get("x-ratelimit-remaining") === "0" || retryAfter !== null) {
-        const resetAt =
-          retryAfter !== null ? new Date(this.#now() + Number(retryAfter) * 1000) : responseReset;
+      const exhausted = headerCount(response.headers.get("x-ratelimit-remaining")) === 0;
+      if (exhausted || retryAfter !== null) {
+        const retryAt = retryAfter === null ? undefined : retryDeadline(retryAfter, this.#now());
+        const resetAt = retryAt ?? (exhausted ? responseReset : undefined);
         throw new RateLimitError(response.status, method, url, messageOf(text), resetAt);
       }
       // A 429 can arrive without a retry time while primary quota remains.
@@ -277,14 +278,14 @@ export class GitHubClient {
     const reset = headerCount(headers.get("x-ratelimit-reset"));
     if (remaining === undefined || !reset) return;
     const resetAt = new Date(reset * 1000);
-    if (!Number.isFinite(resetAt.getTime())) return;
+    // An unusable reset must not outlive every valid deadline in the reserve.
+    if (!Number.isFinite(resetAt.getTime()) || resetAt.getUTCFullYear() > 9999) return;
     // Concurrent responses can arrive out of order. An earlier reset must
     // not shorten an active reserve, even if one response omits the total.
     if (remaining <= this.#reserve && (!this.#depleted || resetAt >= this.#depleted.resetAt)) {
       this.#depleted = { remaining, resetAt };
     }
     // Keep the reserve above independent of whether status can show this snapshot.
-    if (resetAt.getUTCFullYear() > 9999) return;
     if (limit !== undefined && remaining <= limit) {
       this.rateLimit = { limit, remaining, resetAt };
       rateObservations.getStore()?.set(this, this.rateLimit);
@@ -297,6 +298,16 @@ function headerCount(value: string | null): number | undefined {
   if (value === null || !/^\d+$/.test(value)) return undefined;
   const count = Number(value);
   return Number.isSafeInteger(count) ? count : undefined;
+}
+
+/** Retry-After carries whole seconds or an HTTP date. Never hand an invalid Date to the reporter. */
+function retryDeadline(value: string, now: number): Date | undefined {
+  const seconds = headerCount(value);
+  const date = seconds === undefined ? new Date(value) : new Date(now + seconds * 1000);
+  if (!Number.isFinite(date.getTime()) || date.getUTCFullYear() > 9999) return;
+  // Date also accepts fractions and repairs impossible calendar days. Require the exact wire form.
+  if (seconds === undefined && date.toUTCString() !== value) return;
+  return date;
 }
 
 // /user/repos has page numbers but no total_count. Appending a repository after

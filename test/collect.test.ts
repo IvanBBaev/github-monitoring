@@ -632,6 +632,21 @@ test("a 429 without Retry-After stops collection even with primary quota left", 
   assert.deepEqual(last?.errors, result.errors);
 });
 
+test("a malformed Retry-After still records a stopped collection without a guessed deadline", async () => {
+  github.failures.set("/repos/me/app/actions/runs", {
+    status: 429,
+    body: '{"message":"slow down"}',
+    headers: { "retry-after": "later" },
+  });
+  const result = await run();
+  assert.equal(result.rateLimited, true);
+  assert.deepEqual(result.errors, [{ repo: "me/app", area: "runs", message: "the rate limit ran out" }]);
+  assert.equal(github.requestsTo("/repos/org/shared"), 0);
+  const last = store.lastCollection();
+  assert.equal(last?.rateLimited, true);
+  assert.deepEqual(last?.errors, result.errors);
+});
+
 test("a repository that disappears is marked gone and keeps its history", async () => {
   await run();
   github.repos.pop();

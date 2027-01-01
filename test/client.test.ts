@@ -225,6 +225,43 @@ test("Retry-After is a rate limit with its own retry time, even with requests le
   });
 });
 
+test("Retry-After accepts whole seconds and an HTTP date without guessing malformed dates", async () => {
+  for (const [value, expected] of [
+    ["0", 1_000],
+    ["005", 6_000],
+    ["Thu, 01 Jan 1970 00:01:00 GMT", 60_000],
+    ["", undefined],
+    ["later", undefined],
+    ["Invalid Date", undefined],
+    ["-1", undefined],
+    ["1.5", undefined],
+    ["1e3", undefined],
+    ["253402300800", undefined],
+    ["8640000000001", undefined],
+    ["Thu, 31 Feb 2024 12:00:00 GMT", undefined],
+  ] as const) {
+    const headers = { "retry-after": value, "x-ratelimit-remaining": "200", "x-ratelimit-reset": "40" };
+    const api = client({
+      now: () => 1_000,
+      fetch: () => Promise.resolve(new Response(null, { status: 403, headers })),
+    });
+    await assert.rejects(api.get("/user"), (error: unknown) => {
+      assert.ok(error instanceof RateLimitError);
+      assert.equal(error.resetAt?.getTime(), expected, value);
+      return true;
+    });
+  }
+});
+
+test("an invalid Retry-After falls back to a known exhausted primary reset", async () => {
+  const headers = { "retry-after": "later", "x-ratelimit-remaining": "0", "x-ratelimit-reset": "40" };
+  const api = client({
+    now: () => 1_000,
+    fetch: () => Promise.resolve(new Response(null, { status: 429, headers })),
+  });
+  await assert.rejects(api.get("/user"), { name: "RateLimitError", resetAt: new Date(40_000) });
+});
+
 test("a headerless 429 signals throttling without a retry time, unlike a permission 403", async () => {
   const refusal = (status: number) =>
     client({ fetch: () => Promise.resolve(new Response(null, { status })) }).get("/user");
@@ -431,6 +468,33 @@ test("a refusal with no usable reset cannot inherit an older deadline", async ()
     await assert.rejects(api.get("/user"), { name: "RateLimitError", resetAt: undefined });
     assert.equal(api.rateLimit.resetAt.getTime(), 20_000);
   }
+});
+
+test("a padded zero remaining count means exhaustion for both refusal and reserve", async () => {
+  for (const status of [403, 429]) {
+    const headers = { "x-ratelimit-remaining": "00", "x-ratelimit-reset": "40" };
+    const api = client({
+      now: () => 1_000,
+      fetch: () => Promise.resolve(new Response(null, { status, headers })),
+    });
+    const error = { name: "RateLimitError", resetAt: new Date(40_000) };
+    await assert.rejects(api.get("/user"), { ...error, status });
+    await assert.rejects(api.get("/user"), { ...error, status: 0 });
+    assert.equal(api.requests, 1);
+  }
+});
+
+test("a reset outside the supported years cannot block the next valid observation", async () => {
+  const headers = { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "253402300800" };
+  const api = client({
+    now: () => 1_000,
+    fetch: () => Promise.resolve(new Response(null, { status: 429, headers })),
+  });
+  await assert.rejects(api.get("/user"), { name: "RateLimitError", status: 429, resetAt: undefined });
+  headers["x-ratelimit-reset"] = "40";
+  await assert.rejects(api.get("/user"), { name: "RateLimitError", status: 429, resetAt: new Date(40_000) });
+  await assert.rejects(api.get("/user"), { name: "RateLimitError", status: 0, resetAt: new Date(40_000) });
+  assert.equal(api.requests, 2);
 });
 
 test("an omitted total cannot bypass the reserve", async () => {
